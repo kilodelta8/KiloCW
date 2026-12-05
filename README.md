@@ -157,4 +157,4 @@ Click **Sidetone** (or **USB Keyer**) in the top-right bar to open the Keyer Har
 
 Copyright © 2026 John Durham (KD8UFZ).
 
-KiloCW is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** for compatibility with **OrdnanceOS** and the amateur radio open-source ecosystem. See [LICENSE](LICENSE) for the full license text.
+KiloCW is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** for compatibility with **[OrdnanceOS](https://github.com/kilodelta8/OrdnanceOS)** and the amateur radio open-source ecosystem. See [LICENSE](LICENSE) for the full license text.
