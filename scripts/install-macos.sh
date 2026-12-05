@@ -32,6 +32,7 @@ APP_BUNDLE="${BUILD_DIR}/KiloCW.app"
 INSTALL_DIR="/Applications"
 RUN_TESTS=1
 BUILD_ONLY=0
+UNIVERSAL=0
 
 usage() {
     cat <<EOF
@@ -39,6 +40,7 @@ Usage: $(basename "$0") [options]
   --user            Install to ~/Applications/KiloCW.app instead of /Applications
   --prefix <dir>    Install KiloCW.app into a custom directory
   --build-only      Compile and sign KiloCW.app without copying to Applications
+  --universal       Build a Universal macOS binary (arm64 Apple Silicon + x86_64 Intel)
   --skip-tests      Skip running core C++20 unit tests
   -h, --help        Show this help message
 EOF
@@ -56,6 +58,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --build-only)
             BUILD_ONLY=1
+            shift
+            ;;
+        --universal)
+            UNIVERSAL=1
             shift
             ;;
         --skip-tests)
@@ -119,15 +125,23 @@ fi
 
 ARCH="$(uname -m)"
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
-SWIFT_TARGET="${ARCH}-apple-macosx13.0"
 MODULE_CACHE="${BUILD_DIR}/module-cache"
 mkdir -p "${CORE_BUILD_DIR}" "${MODULE_CACHE}"
 
 # 3. Build libkilocw_core in Release mode (-O3)
-log "Configuring & building libkilocw_core (C++20 Release, ${ARCH})..."
+if [[ ${UNIVERSAL} -eq 1 ]]; then
+    CMAKE_ARCHS="arm64;x86_64"
+    ARCH_LABEL="universal: arm64 + x86_64"
+else
+    CMAKE_ARCHS="${ARCH}"
+    ARCH_LABEL="${ARCH}"
+fi
+
+log "Configuring & building libkilocw_core (C++20 Release, ${ARCH_LABEL})..."
 cmake -S "${REPO_ROOT}" -B "${CORE_BUILD_DIR}" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+    -DCMAKE_OSX_ARCHITECTURES="${CMAKE_ARCHS}" \
     -DKILOCW_BUILD_TESTS=ON \
     -DKILOCW_BUILD_LINUX=OFF
 cmake --build "${CORE_BUILD_DIR}" --config Release
@@ -138,36 +152,55 @@ if [[ ${RUN_TESTS} -eq 1 ]]; then
 fi
 
 # 4. Build native SwiftUI + Metal macOS .app bundle
-log "Compiling native macOS SwiftUI + Metal app (${SWIFT_TARGET})..."
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
 SWIFT_SOURCES=("${REPO_ROOT}"/platform/macos/Sources/*.swift)
 NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
-TMPDIR="${BUILD_DIR}" swiftc \
-    -O \
-    -num-threads "${NCPU}" \
-    -swift-version 5 \
-    -parse-as-library \
-    -module-cache-path "${MODULE_CACHE}" \
-    -target "${SWIFT_TARGET}" \
-    -sdk "${SDK_PATH}" \
-    -import-objc-header "${REPO_ROOT}/platform/macos/BridgingHeader.h" \
-    -I "${REPO_ROOT}/core/include" \
-    "${SWIFT_SOURCES[@]}" \
-    "${CORE_BUILD_DIR}/core/libkilocw_core.a" \
-    -lc++ \
-    -framework SwiftUI \
-    -framework AppKit \
-    -framework Metal \
-    -framework MetalKit \
-    -framework AVFoundation \
-    -framework AudioToolbox \
-    -framework CoreAudio \
-    -framework IOKit \
-    -framework UniformTypeIdentifiers \
-    -o "${APP_BUNDLE}/Contents/MacOS/KiloCW"
+compile_swift_slice() {
+    local slice_arch="$1"
+    local out_bin="$2"
+    local swift_target="${slice_arch}-apple-macosx13.0"
+    log "Compiling native macOS SwiftUI + Metal app (${swift_target})..."
+    TMPDIR="${BUILD_DIR}" swiftc \
+        -O \
+        -num-threads "${NCPU}" \
+        -swift-version 5 \
+        -parse-as-library \
+        -module-cache-path "${MODULE_CACHE}" \
+        -target "${swift_target}" \
+        -sdk "${SDK_PATH}" \
+        -import-objc-header "${REPO_ROOT}/platform/macos/BridgingHeader.h" \
+        -I "${REPO_ROOT}/core/include" \
+        "${SWIFT_SOURCES[@]}" \
+        "${CORE_BUILD_DIR}/core/libkilocw_core.a" \
+        -lc++ \
+        -framework SwiftUI \
+        -framework AppKit \
+        -framework Metal \
+        -framework MetalKit \
+        -framework AVFoundation \
+        -framework AudioToolbox \
+        -framework CoreAudio \
+        -framework IOKit \
+        -framework UniformTypeIdentifiers \
+        -o "${out_bin}"
+}
+
+if [[ ${UNIVERSAL} -eq 1 ]]; then
+    compile_swift_slice "arm64" "${BUILD_DIR}/KiloCW-arm64"
+    compile_swift_slice "x86_64" "${BUILD_DIR}/KiloCW-x86_64"
+    log "Creating Universal Mach-O binary (arm64 + x86_64)..."
+    lipo -create \
+        "${BUILD_DIR}/KiloCW-arm64" \
+        "${BUILD_DIR}/KiloCW-x86_64" \
+        -output "${APP_BUNDLE}/Contents/MacOS/KiloCW"
+    rm -f "${BUILD_DIR}/KiloCW-arm64" "${BUILD_DIR}/KiloCW-x86_64"
+    lipo -info "${APP_BUNDLE}/Contents/MacOS/KiloCW"
+else
+    compile_swift_slice "${ARCH}" "${APP_BUNDLE}/Contents/MacOS/KiloCW"
+fi
 
 # Copy bundle metadata & Metal shader source
 cp "${REPO_ROOT}/platform/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
