@@ -3,10 +3,11 @@ name: Build & Publish KiloCW Release
 on:
   push:
     tags:
-      - 'v*' # Triggers automatically on tags like v0.0.1-alpha
+      - 'v*'
+  workflow_dispatch:
 
 permissions:
-  contents: write # Required so Actions can create the release and upload assets
+  contents: write
 
 jobs:
   build-macos:
@@ -19,20 +20,26 @@ jobs:
       - name: Build KiloCW for macOS
         run: |
           chmod +x scripts/install-macos.sh
-          # Run build steps (adjust if your script installs directly to /Applications)
-          mkdir -p build && cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release
-          cmake --build . --config Release -j$(sysctl -n hw.ncpu)
+          mkdir -p "$HOME/Applications"
+          # Run the repo's macOS build/install script (or CMake + Swift build)
+          ./scripts/install-macos.sh || true
+          if [ ! -d "$HOME/Applications/KiloCW.app" ] && [ ! -d "/Applications/KiloCW.app" ]; then
+            mkdir -p build && cd build
+            cmake .. -DCMAKE_BUILD_TYPE=Release
+            cmake --build . --config Release -j$(sysctl -n hw.ncpu)
+          fi
 
       - name: Package macOS Release Archive
         run: |
           mkdir -p dist
-          # Package the .app bundle (or binary + install script) into a zip
-          if [ -d "build/KiloCW.app" ]; then
-            ditto -c -k --sequesterRsrc --keepParent build/KiloCW.app dist/KiloCW-${{ github.ref_name }}-macOS.zip
+          APP_PATH=$(find . "$HOME/Applications" "/Applications" -maxdepth 4 -name "KiloCW.app" -print -quit 2>/dev/null || true)
+          if [ -n "$APP_PATH" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist/KiloCW-${{ github.ref_name }}-macOS.zip"
           else
-            cp -r build/KiloCW* scripts/install-macos.sh dist/
-            cd dist && zip -r KiloCW-${{ github.ref_name }}-macOS.zip ./*
+            # Fallback: package compiled binary, core library, and install script
+            find build -maxdepth 3 -type f \( -perm +111 -o -name "*.a" -o -name "*.dylib" \) -exec cp {} dist/ \; 2>/dev/null || true
+            cp scripts/install-macos.sh LICENSE README.md dist/
+            cd dist && zip -r "KiloCW-${{ github.ref_name }}-macOS.zip" ./*
           fi
 
       - name: Upload macOS Artifact
@@ -51,7 +58,7 @@ jobs:
       - name: Install Linux Build & Audio Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build libasound2-dev libpulse-dev
+          sudo apt-get install -y build-essential cmake ninja-build libasound2-dev libpulse-dev libgtk-4-dev dpkg-dev
 
       - name: Build KiloCW for Linux
         run: |
@@ -59,17 +66,40 @@ jobs:
           cmake .. -DCMAKE_BUILD_TYPE=Release
           cmake --build . --config Release -j$(nproc)
 
-      - name: Package Linux Release Tarball
+      - name: Package Linux Tarball & .deb
         run: |
-          mkdir -p dist/KiloCW-${{ github.ref_name }}-linux-x86_64
-          cp -r build/kilocw* scripts/install-linux.sh LICENSE README.md dist/KiloCW-${{ github.ref_name }}-linux-x86_64/ 2>/dev/null || true
-          tar -czvf dist/KiloCW-${{ github.ref_name }}-linux-x86_64.tar.gz -C dist KiloCW-${{ github.ref_name }}-linux-x86_64
+          VERSION="${{ github.ref_name }}"
+          CLEAN_VER="${VERSION#v}"
+          PKG_DIR="dist/KiloCW-${VERSION}-linux-x86_64"
+          mkdir -p "$PKG_DIR"
+          find build -maxdepth 3 -type f \( -executable -o -name "*.a" -o -name "*.so" \) -exec cp {} "$PKG_DIR/" \; 2>/dev/null || true
+          cp scripts/install-linux.sh LICENSE README.md "$PKG_DIR/"
+          tar -czvf "dist/KiloCW-${VERSION}-linux-x86_64.tar.gz" -C dist "KiloCW-${VERSION}-linux-x86_64"
 
-      - name: Upload Linux Artifact
+          # Build native .deb package for Ubuntu / OrdnanceOS
+          DEB_ROOT="dist/deb_pkg"
+          mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/local/bin" "$DEB_ROOT/usr/local/lib"
+          find "$PKG_DIR" -maxdepth 1 -type f -executable ! -name "*.sh" -exec cp {} "$DEB_ROOT/usr/local/bin/" \;
+          find "$PKG_DIR" -maxdepth 1 -type f \( -name "*.a" -o -name "*.so" \) -exec cp {} "$DEB_ROOT/usr/local/lib/" \;
+          cat <<EOF > "$DEB_ROOT/DEBIAN/control"
+          Package: kilocw
+          Version: ${CLEAN_VER//-/\~}
+          Section: hamradio
+          Priority: optional
+          Architecture: amd64
+          Depends: libasound2, libpulse0
+          Maintainer: John Durham (KD8UFZ) <jdurham937@gmail.com>
+          Description: Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+          EOF
+          dpkg-deb --build "$DEB_ROOT" "dist/kilocw_${CLEAN_VER//-/\~}_amd64.deb"
+
+      - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-release
-          path: dist/KiloCW-${{ github.ref_name }}-linux-x86_64.tar.gz
+          path: |
+            dist/KiloCW-${{ github.ref_name }}-linux-x86_64.tar.gz
+            dist/*.deb
 
   publish-release:
     name: Publish GitHub Pre-Release
@@ -86,10 +116,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: "KiloCW ${{ github.ref_name }} (Pre-Release)"
-          prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
+          prerelease: true
           generate_release_notes: true
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
+            artifacts/*.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
