@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 John Durham (KD8UFZ)
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "kilocw/adif/adif_logger.hpp"
+#include "kilocw/dsp/fft.hpp"
+#include "kilocw/dsp/rx_pipeline.hpp"
+#include "kilocw/dsp/test_signal.hpp"
+#include "kilocw/engine.hpp"
+#include "kilocw/kilocw_bridge.h"
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond, msg)                                                        \
+    do {                                                                        \
+        if (!(cond)) {                                                          \
+            std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << " — "      \
+                      << (msg) << "\n";                                         \
+            ++g_failures;                                                       \
+        }                                                                       \
+    } while (0)
+
+void test_fft_peak_accuracy() {
+    constexpr int sr = 12000;
+    constexpr size_t n = 2048;
+    kilocw::dsp::RealFFT fft(n);
+    std::vector<float> sig(n);
+    constexpr double two_pi = 6.283185307179586476925286766559;
+    for (size_t i = 0; i < n; ++i) {
+        sig[i] = 0.8f * static_cast<float>(std::sin(two_pi * 700.0 * static_cast<double>(i) / sr));
+    }
+    std::vector<float> db(fft.num_bins());
+    fft.compute_magnitude_db(sig.data(), db.data());
+
+    size_t max_bin = 0;
+    float max_val = -200.0f;
+    for (size_t i = 1; i < db.size(); ++i) {
+        if (db[i] > max_val) {
+            max_val = db[i];
+            max_bin = i;
+        }
+    }
+    const float peak_hz = static_cast<float>(max_bin) * (static_cast<float>(sr) / static_cast<float>(n));
+    CHECK(std::abs(peak_hz - 700.0f) <= 6.5f, "FFT peak frequency should be within 6.5 Hz of 700 Hz");
+    CHECK(max_val > -4.0f && max_val < 1.0f, "FFT 0.8 amplitude sine peak should be near -1.9 dBFS");
+}
+
+void test_adaptive_cw_decoder_wpm(float wpm, float freq_hz, float noise_amp) {
+    constexpr int sr = 48000;
+    kilocw::dsp::TestSignalGenerator gen(sr);
+    // Repeat twice so adaptive WPM settles on first pass and decodes cleanly on second
+    const std::string msg = "CQ CQ DE KD8UFZ K   ";
+    gen.configure(sr, freq_hz, wpm, msg, 0.38f, noise_amp, true, true);
+
+    kilocw::dsp::RxPipeline rx(sr);
+    rx.set_lock_frequency(freq_hz);
+    std::string decoded;
+    rx.set_text_callback([&](const std::string& s) { decoded += s; });
+
+    // Compute enough duration for ~2.2 repetitions of message
+    const double dit_sec = 1.2 / static_cast<double>(wpm);
+    const double est_sec = std::max(8.0, dit_sec * 240.0 * 2.2);
+    const size_t total_samples = static_cast<size_t>(est_sec * sr);
+    std::vector<float> buf(1024);
+
+    size_t done = 0;
+    while (done < total_samples) {
+        const size_t n = std::min(buf.size(), total_samples - done);
+        gen.generate(buf.data(), n);
+        rx.process_samples(buf.data(), n);
+        done += n;
+    }
+
+    const auto tel = rx.telemetry();
+    const bool found_call = decoded.find("DE KD8UFZ K") != std::string::npos;
+    if (!found_call) {
+        std::cerr << "  [DEBUG " << wpm << " WPM] decoded=\"" << decoded
+                  << "\" est_wpm=" << tel.estimated_wpm << " snr=" << tel.snr_db << "\n";
+    }
+    CHECK(found_call, "Should decode 'DE KD8UFZ K' at " + std::to_string(static_cast<int>(wpm)) + " WPM");
+    CHECK(std::abs(tel.estimated_wpm - wpm) <= std::max(3.5f, wpm * 0.16f),
+          "Estimated WPM should track true WPM (" + std::to_string(static_cast<int>(wpm)) + ")");
+}
+
+void test_noise_and_static_rejection() {
+    constexpr int sr = 48000;
+    kilocw::dsp::TestSignalGenerator noise_only(sr);
+    // Zero CW signal amplitude, pure HF band noise + static crashes
+    noise_only.configure(sr, 700.0f, 20.0f, "CQ CQ", 0.0f, 0.15f, false, true);
+
+    kilocw::dsp::RxPipeline rx(sr);
+    rx.set_lock_frequency(700.0f);
+    std::string decoded;
+    rx.set_text_callback([&](const std::string& s) { decoded += s; });
+
+    std::vector<float> buf(1024);
+    for (int i = 0; i < 400; ++i) {  // ~8.5 seconds of pure noise + static crashes
+        noise_only.generate(buf.data(), buf.size());
+        rx.process_samples(buf.data(), buf.size());
+    }
+
+    if (!decoded.empty()) {
+        std::cerr << "  [DEBUG noise-only] falsely decoded=\"" << decoded << "\"\n";
+    }
+    CHECK(decoded.empty(), "Pure band noise + static crashes must not print false characters");
+}
+
+void test_off_frequency_rejection() {
+    constexpr int sr = 48000;
+    kilocw::dsp::TestSignalGenerator gen(sr);
+    gen.configure(sr, 700.0f, 20.0f, "CQ CQ DE KD8UFZ K ", 0.40f, 0.02f, false, false);
+
+    kilocw::dsp::RxPipeline rx(sr);
+    rx.set_lock_frequency(450.0f);  // 250 Hz away from 700 Hz signal
+    std::string decoded;
+    rx.set_text_callback([&](const std::string& s) { decoded += s; });
+
+    std::vector<float> buf(1024);
+    for (int i = 0; i < 300; ++i) {
+        gen.generate(buf.data(), buf.size());
+        rx.process_samples(buf.data(), buf.size());
+    }
+    CHECK(decoded.empty(), "Narrow bandpass + Goertzel at 450 Hz must reject 700 Hz signal");
+}
+
+void test_tx_fifo_and_sidetone_loopback() {
+    constexpr int sr = 48000;
+    kilocw::KiloCWEngine engine(sr);
+    engine.set_lock_frequency(700.0f);
+    engine.set_sidetone_frequency(700.0f);
+    engine.set_sidetone_volume(0.45f);
+    engine.set_tx_sync_to_rx(false);
+    engine.set_tx_wpm(22.0f);
+    engine.set_tx_mode(kilocw::TxSendMode::SendOnEnter);
+
+    const uint64_t id1 = engine.tx_enqueue_line("TU 599");
+    const uint64_t id2 = engine.tx_enqueue_line("DE W1AW K");
+    CHECK(id1 > 0 && id2 > id1, "FIFO queue should assign monotonic IDs");
+
+    auto snap0 = engine.tx_queue_snapshot();
+    CHECK(snap0.size() == 2, "Queue should have 2 items");
+    CHECK(snap0[0].state == kilocw::TxItemState::Sending, "First item should be SENDING");
+    CHECK(snap0[1].state == kilocw::TxItemState::Queued, "Second item should be QUEUED");
+
+    // Loopback TX sidetone directly into RX pipeline and verify clean click-free decoding
+    std::vector<float> tx_buf(512);
+    float max_step_delta = 0.0f;
+    float prev_sample = 0.0f;
+    std::string rx_decoded;
+
+    // 10 seconds at 22 WPM is plenty for both strings
+    const size_t total_blocks = static_cast<size_t>((10.0 * sr) / static_cast<double>(tx_buf.size()));
+    for (size_t b = 0; b < total_blocks; ++b) {
+        engine.render_tx_audio(tx_buf.data(), tx_buf.size(), sr);
+        for (float s : tx_buf) {
+            max_step_delta = std::max(max_step_delta, std::abs(s - prev_sample));
+            prev_sample = s;
+        }
+        engine.process_rx_audio(tx_buf.data(), tx_buf.size());
+        rx_decoded += engine.drain_rx_text();
+    }
+
+    auto snap1 = engine.tx_queue_snapshot();
+    CHECK(snap1.size() == 2 &&
+              snap1[0].state == kilocw::TxItemState::Sent &&
+              snap1[1].state == kilocw::TxItemState::Sent,
+          "Both FIFO items should complete sequentially as SENT");
+
+    // Max adjacent sample delta of a 700 Hz sine at amplitude 0.45 is 0.45 * 2*pi*700/48000 ≈ 0.041
+    // A hard click would jump by up to 0.45!
+    CHECK(max_step_delta < 0.08f, "Raised-cosine sidetone must be click-free (no step discontinuities)");
+
+    if (rx_decoded.find("TU 599") == std::string::npos ||
+        rx_decoded.find("DE W1AW K") == std::string::npos) {
+        std::cerr << "  [DEBUG TX->RX loopback] decoded=\"" << rx_decoded << "\"\n";
+    }
+    CHECK(rx_decoded.find("TU 599") != std::string::npos &&
+              rx_decoded.find("DE W1AW K") != std::string::npos,
+          "TX sidetone loopback should decode both FIFO strings cleanly");
+
+    // Verify abort immediately cancels active & queued items
+    engine.tx_enqueue_line("CQ CQ CQ");
+    engine.tx_enqueue_line("TEST TEST");
+    engine.render_tx_audio(tx_buf.data(), tx_buf.size(), sr);
+    CHECK(engine.tx_is_transmitting(), "Engine should be transmitting before abort");
+    engine.tx_abort();
+    CHECK(!engine.tx_is_transmitting(), "Abort must stop transmission immediately");
+    CHECK(!engine.tx_is_key_down(), "Abort must force key-up immediately");
+}
+
+void test_send_as_you_type() {
+    constexpr int sr = 48000;
+    kilocw::KiloCWEngine engine(sr);
+    engine.set_tx_sync_to_rx(false);
+    engine.set_tx_wpm(25.0f);
+    engine.set_tx_mode(kilocw::TxSendMode::SendAsYouType);
+
+    engine.tx_append_live_char('K');
+    engine.tx_append_live_char('7');
+    auto snap = engine.tx_queue_snapshot();
+    CHECK(snap.size() == 1 && snap[0].text == "K7" && snap[0].state == kilocw::TxItemState::Sending,
+          "Send-As-You-Type should append live chars to single SENDING item");
+
+    std::vector<float> buf(512);
+    for (int i = 0; i < 200; ++i) {
+        engine.render_tx_audio(buf.data(), buf.size(), sr);
+    }
+    snap = engine.tx_queue_snapshot();
+    CHECK(snap[0].chars_sent == 2, "Live typed chars should finish keying");
+}
+
+void test_adif_314_persistence_and_export() {
+    using kilocw::adif::AdifLogger;
+
+    CHECK(AdifLogger::derive_band_from_freq_str("7.030") == "40m", "7.030 MHz -> 40m");
+    CHECK(AdifLogger::derive_band_from_freq_str("14.060") == "20m", "14.060 MHz -> 20m");
+    CHECK(AdifLogger::derive_band_from_freq_str("3.560") == "80m", "3.560 MHz -> 80m");
+    CHECK(AdifLogger::derive_band_from_freq_str("21.060") == "15m", "21.060 MHz -> 15m");
+    CHECK(AdifLogger::derive_band_from_freq_str("28.060") == "10m", "28.060 MHz -> 10m");
+    CHECK(AdifLogger::derive_band_from_freq_str("144.200") == "2m", "144.200 MHz -> 2m");
+
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_test_adif";
+    std::filesystem::remove_all(tmp_dir);
+    const std::string log_file = (tmp_dir / "kilocw_log.adi").string();
+    const std::string exp_file = (tmp_dir / "export.adi").string();
+
+    {
+        AdifLogger logger;
+        CHECK(logger.set_log_path(log_file), "Should initialize ADIF log file");
+
+        kilocw::QsoRecord rec{};
+        rec.callsign = "kd8ufz";
+        rec.qso_date = "20261205";
+        rec.time_on = "201500";
+        rec.time_off = "201630";
+        rec.freq_mhz = "7.030";
+        rec.rst_sent = "599";
+        rec.rst_rcvd = "579";
+        rec.comment = "John OH QRP 5W";
+
+        CHECK(logger.log_qso(rec), "Should append QSO record");
+        CHECK(logger.count() == 1, "QSO count should be 1");
+        CHECK(logger.export_adif(exp_file), "Should export ADIF 3.1.4 file");
+    }
+
+    // Verify raw ADIF 3.1.4 content
+    std::ifstream ifs(exp_file);
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    const std::string content = ss.str();
+
+    CHECK(content.find("<ADIF_VER:5>3.1.4") != std::string::npos, "Must include ADIF 3.1.4 version tag");
+    CHECK(content.find("<EOH>") != std::string::npos, "Must include <EOH>");
+    CHECK(content.find("<CALL:6>KD8UFZ") != std::string::npos, "Must uppercase callsign with exact length");
+    CHECK(content.find("<QSO_DATE:8>20261205") != std::string::npos, "Must include QSO_DATE");
+    CHECK(content.find("<TIME_ON:6>201500") != std::string::npos, "Must include TIME_ON");
+    CHECK(content.find("<FREQ:5>7.030") != std::string::npos, "Must include FREQ");
+    CHECK(content.find("<BAND:3>40m") != std::string::npos, "Must auto-derive BAND=40m");
+    CHECK(content.find("<MODE:2>CW") != std::string::npos, "Must auto-fill MODE=CW");
+    CHECK(content.find("<RST_SENT:3>599") != std::string::npos, "Must include RST_SENT");
+    CHECK(content.find("<RST_RCVD:3>579") != std::string::npos, "Must include RST_RCVD");
+    CHECK(content.find("<COMMENT:14>John OH QRP 5W") != std::string::npos, "Must include COMMENT with exact length");
+    CHECK(content.find("<EOR>") != std::string::npos, "Must include <EOR>");
+
+    // Verify persistence reload
+    AdifLogger reloaded;
+    CHECK(reloaded.set_log_path(log_file), "Should reload persisted ADIF log");
+    CHECK(reloaded.count() == 1, "Reloaded log should have 1 QSO");
+    CHECK(reloaded.records()[0].callsign == "KD8UFZ", "Reloaded callsign must match");
+    CHECK(reloaded.records()[0].band == "40m", "Reloaded band must match");
+
+    std::filesystem::remove_all(tmp_dir);
+}
+
+void test_c_abi_test_signal_pipeline() {
+    KiloCWEngineHandle* h = kilocw_create(48000);
+    CHECK(h != nullptr, "kilocw_create should return valid handle");
+
+    kilocw_set_lock_frequency(h, 700.0f);
+    kilocw_set_test_signal_enabled(h, true);
+    CHECK(kilocw_is_test_signal_enabled(h), "Test signal should report enabled");
+
+    std::vector<float> out(512);
+    std::vector<float> wf_buf(32 * KILOCW_WATERFALL_BINS);
+    size_t total_wf_rows = 0;
+    std::string decoded;
+    char text_buf[512];
+
+    // Run ~12 seconds of real-time test signal through render_tx_audio
+    for (int i = 0; i < 1125; ++i) {
+        kilocw_render_tx_audio(h, out.data(), out.size(), 48000);
+        total_wf_rows += kilocw_drain_waterfall_rows(h, wf_buf.data(), 32);
+        const size_t n = kilocw_drain_rx_text(h, text_buf, sizeof(text_buf));
+        if (n > 0) {
+            decoded.append(text_buf, n);
+        }
+    }
+
+    CHECK(total_wf_rows > 400, "Test signal should produce continuous waterfall FFT rows");
+    CHECK(decoded.find("KD8UFZ") != std::string::npos, "C ABI test signal must decode KD8UFZ");
+
+    char band[16] = {};
+    kilocw_derive_band("14.060", band, sizeof(band));
+    CHECK(std::strcmp(band, "20m") == 0, "C ABI kilocw_derive_band('14.060') == '20m'");
+
+    kilocw_destroy(h);
+}
+
+}  // namespace
+
+int main() {
+    std::cout << "Running KiloCW Core C++20 Test Suite...\n";
+    test_fft_peak_accuracy();
+    test_adaptive_cw_decoder_wpm(5.0f, 700.0f, 0.03f);
+    test_adaptive_cw_decoder_wpm(12.0f, 650.0f, 0.035f);
+    test_adaptive_cw_decoder_wpm(20.0f, 700.0f, 0.045f);
+    test_adaptive_cw_decoder_wpm(30.0f, 750.0f, 0.04f);
+    test_adaptive_cw_decoder_wpm(45.0f, 600.0f, 0.03f);
+    test_noise_and_static_rejection();
+    test_off_frequency_rejection();
+    test_tx_fifo_and_sidetone_loopback();
+    test_send_as_you_type();
+    test_adif_314_persistence_and_export();
+    test_c_abi_test_signal_pipeline();
+
+    if (g_failures == 0) {
+        std::cout << "[PASS] All KiloCW core tests passed!\n";
+        return 0;
+    }
+    std::cerr << "[FAIL] " << g_failures << " assertion(s) failed.\n";
+    return 1;
+}
