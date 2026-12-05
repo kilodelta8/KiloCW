@@ -10,6 +10,22 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_URL="https://github.com/kilodelta8/KiloCW.git"
+
+# Support standalone script execution (e.g. downloaded directly from GitHub)
+if [[ ! -f "${REPO_ROOT}/CMakeLists.txt" ]]; then
+    SRC_DIR="${HOME}/.cache/kilocw-src"
+    if [[ -d "${SRC_DIR}/.git" ]]; then
+        printf "\033[1;36m[KiloCW]\033[0m Updating KiloCW source in %s...\n" "${SRC_DIR}"
+        git -C "${SRC_DIR}" pull --ff-only
+    else
+        printf "\033[1;36m[KiloCW]\033[0m Cloning KiloCW source into %s...\n" "${SRC_DIR}"
+        mkdir -p "$(dirname "${SRC_DIR}")"
+        git clone --depth 1 "${REPO_URL}" "${SRC_DIR}"
+    fi
+    REPO_ROOT="${SRC_DIR}"
+fi
+
 BUILD_DIR="${REPO_ROOT}/build/linux-release"
 
 USER_INSTALL=0
