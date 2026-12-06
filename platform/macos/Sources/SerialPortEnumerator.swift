@@ -83,10 +83,14 @@ enum SerialPortEnumerator {
             }
         }
 
-        // Prioritize KiloCW Keyer, then USB serial adapters
+        // Prioritize KiloCW Keyer Hub (0x1209:0x4B43 or Espressif ESP32-S3 0x303A), then USB serial adapters
         return found.sorted { a, b in
-            let aKc = (a.usbVendorID == 0x1209 && a.usbProductID == 0x4B43) || a.productName.localizedCaseInsensitiveContains("kilocw")
-            let bKc = (b.usbVendorID == 0x1209 && b.usbProductID == 0x4B43) || b.productName.localizedCaseInsensitiveContains("kilocw")
+            let aKc = (a.usbVendorID == 0x1209 && a.usbProductID == 0x4B43) || a.usbVendorID == 0x303A ||
+                a.productName.localizedCaseInsensitiveContains("kilocw") ||
+                a.productName.localizedCaseInsensitiveContains("kd8ufz")
+            let bKc = (b.usbVendorID == 0x1209 && b.usbProductID == 0x4B43) || b.usbVendorID == 0x303A ||
+                b.productName.localizedCaseInsensitiveContains("kilocw") ||
+                b.productName.localizedCaseInsensitiveContains("kd8ufz")
             if aKc != bKc { return aKc }
             let aUsb = a.usbVendorID != 0 || a.name.localizedCaseInsensitiveContains("usb")
             let bUsb = b.usbVendorID != 0 || b.name.localizedCaseInsensitiveContains("usb")

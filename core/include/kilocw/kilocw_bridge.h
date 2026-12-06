@@ -89,6 +89,7 @@ typedef struct KiloCWQsoRecord {
     char mode[16];      // "CW"
     char rst_sent[16];  // "599"
     char rst_rcvd[16];  // "599"
+    char contest_id[64]; // Optional ADIF <CONTEST_ID> (e.g. "POTA", "CWT")
     char comment[256];
     char notes[1024];   // ADIF 3.1.4 <NOTES> chat transcript
 } KiloCWQsoRecord;
@@ -216,7 +217,21 @@ void kilocw_render_tx_audio(KiloCWEngineHandle* handle,
 bool kilocw_set_log_path(KiloCWEngineHandle* handle, const char* path);
 bool kilocw_log_qso(KiloCWEngineHandle* handle, const KiloCWQsoRecord* record);
 bool kilocw_export_adif(const KiloCWEngineHandle* handle, const char* dest_path);
+bool kilocw_export_adif_by_contest(const KiloCWEngineHandle* handle,
+                                   const char* dest_path,
+                                   const char* contest_id);
+bool kilocw_export_adif_by_date_range(const KiloCWEngineHandle* handle,
+                                      const char* dest_path,
+                                      const char* start_date_yyyymmdd,
+                                      const char* end_date_yyyymmdd);
 size_t kilocw_get_qso_count(const KiloCWEngineHandle* handle);
+
+// Runtime Self-Healing Watchdogs
+bool kilocw_check_audio_stall(const KiloCWEngineHandle* handle, int64_t timeout_ms);
+void kilocw_mark_audio_stream_started(KiloCWEngineHandle* handle);
+void kilocw_record_audio_recovery(KiloCWEngineHandle* handle);
+uint64_t kilocw_get_watchdog_recoveries(const KiloCWEngineHandle* handle);
+bool kilocw_serial_health_check(KiloCWEngineHandle* handle);
 size_t kilocw_get_recent_qsos(const KiloCWEngineHandle* handle,
                               KiloCWQsoRecord* out_records,
                               size_t max_records);

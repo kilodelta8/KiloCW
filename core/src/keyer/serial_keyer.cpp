@@ -135,7 +135,7 @@ bool SerialKeyer::perform_kilocw_handshake_locked(int fd, const KeyerProfile& pr
     (void)profile;
     return false;
 #else
-    const std::string probe = profile.handshake_cmd.empty() ? "ID?\n" : profile.handshake_cmd;
+    const std::string probe = profile.handshake_cmd.empty() ? std::string("\x01ID?\n") : profile.handshake_cmd;
     const ssize_t w = ::write(fd, probe.data(), probe.size());
     (void)w;
     const std::string resp = read_with_timeout(fd, 250, 96);
@@ -150,7 +150,7 @@ bool SerialKeyer::perform_kilocw_handshake_locked(int fd, const KeyerProfile& pr
             return true;
         }
     }
-    last_error_ = "KiloCW hardware handshake did not return expected KILOCW banner";
+    last_error_ = "KiloCW hardware handshake (\\x01ID?) did not return expected KILOCW banner";
     return false;
 #endif
 }
@@ -239,7 +239,11 @@ bool SerialKeyer::open_with_profile(const std::string& device_path,
     }
 
     device_path_ = device_path;
+    last_known_device_path_ = device_path;
     active_profile_ = profile;
+    last_known_profile_ = profile;
+    had_connection_ = true;
+    prev_echo_marker_ = false;
     fd_.store(fd, std::memory_order_relaxed);
     last_key_down_ = false;
     ptt_active_ = false;
@@ -307,6 +311,8 @@ void SerialKeyer::close() {
 #endif
     last_key_down_ = false;
     ptt_active_ = false;
+    had_connection_ = false;
+    prev_echo_marker_ = false;
     device_path_.clear();
     firmware_banner_.clear();
     active_profile_ = KeyerProfile{};
@@ -418,37 +424,42 @@ void SerialKeyer::set_key_down(bool down) {
 }
 
 void SerialKeyer::set_wpm(float wpm) {
-    if (fd_.load(std::memory_order_relaxed) < 0) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(mu_);
     const int rounded = static_cast<int>(std::clamp(wpm, kMinWpm, kMaxWpm) + 0.5f);
-
-    if (active_profile_.protocol == KeyerProtocol::WinKeyer) {
-        const uint8_t cmd[2] = {0x02, static_cast<uint8_t>(rounded)};
-        write_bytes_locked(cmd, sizeof(cmd));
-    } else if (active_profile_.protocol == KeyerProtocol::KiloCwNative ||
-               backend_.load(std::memory_order_relaxed) == KeyerBackend::SerialProtocol ||
-               backend_.load(std::memory_order_relaxed) == KeyerBackend::SerialCombined) {
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "W%d\n", rounded);
-        write_command_locked(buf);
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        last_wpm_ = static_cast<float>(rounded);
+        if (fd_.load(std::memory_order_relaxed) < 0) {
+            return;
+        }
+        if (active_profile_.protocol == KeyerProtocol::WinKeyer) {
+            const uint8_t cmd[2] = {0x02, static_cast<uint8_t>(rounded)};
+            write_bytes_locked(cmd, sizeof(cmd));
+        } else if (active_profile_.protocol == KeyerProtocol::KiloCwNative) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "\x01WPM:%d\n", rounded);
+            write_command_locked(buf);
+        } else if (backend_.load(std::memory_order_relaxed) == KeyerBackend::SerialProtocol ||
+                   backend_.load(std::memory_order_relaxed) == KeyerBackend::SerialCombined) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "W%d\n", rounded);
+            write_command_locked(buf);
+        }
     }
 }
 
 void SerialKeyer::set_sidetone_hz(float freq_hz) {
+    const int hz = static_cast<int>(std::clamp(freq_hz, 200.0f, 1200.0f) + 0.5f);
+    std::lock_guard<std::mutex> lock(mu_);
+    last_sidetone_hz_ = static_cast<float>(hz);
     if (fd_.load(std::memory_order_relaxed) < 0) {
         return;
     }
-    std::lock_guard<std::mutex> lock(mu_);
-    const int hz = static_cast<int>(std::clamp(freq_hz, 200.0f, 1200.0f) + 0.5f);
     if (active_profile_.protocol == KeyerProtocol::KiloCwNative) {
         char buf[32];
-        std::snprintf(buf, sizeof(buf), "T%d\n", hz);
+        std::snprintf(buf, sizeof(buf), "\x01TONE:%d\n", hz);
         write_command_locked(buf);
     } else if (active_profile_.protocol == KeyerProtocol::WinKeyer) {
-        // K1EL WinKeyer Sidetone Control <0x01><freq_code> (approx nearest standard code)
-        uint8_t code = 0x05;  // ~800 Hz default
+        uint8_t code = 0x05;
         if (hz >= 900) code = 0x04;
         else if (hz >= 730) code = 0x05;
         else if (hz >= 600) code = 0x06;
@@ -471,12 +482,109 @@ void SerialKeyer::abort() {
         // Clear Buffer (0x0A) + Key Immediate Up (0x11 0x00)
         const uint8_t cmd[3] = {0x0A, 0x11, 0x00};
         write_bytes_locked(cmd, sizeof(cmd));
+    } else if (active_profile_.protocol == KeyerProtocol::KiloCwNative) {
+        // Immediate single-byte hardware abort (0x18 CAN) + framed \x01ABORT\n
+        const uint8_t can = 0x18;
+        write_bytes_locked(&can, 1);
+        write_command_locked("\x01" "ABORT\n");
     } else {
         set_modem_line_locked(TIOCM_DTR, false);
         set_modem_line_locked(TIOCM_RTS, false);
+        const uint8_t can = 0x18;
+        write_bytes_locked(&can, 1);
         write_command_locked("X\n");
     }
 #endif
+}
+
+bool SerialKeyer::check_health_and_reconnect() {
+#if defined(_WIN32)
+    return false;
+#else
+    std::string reconnect_path;
+    KeyerProfile reconnect_profile{};
+    bool need_reconnect = false;
+
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        const int fd = fd_.load(std::memory_order_relaxed);
+        if (fd >= 0) {
+            // Check POSIX file descriptor health via poll() for POLLERR/POLLHUP/POLLNVAL
+            pollfd pfd{};
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            const int rc = ::poll(&pfd, 1, 0);
+            bool dead = (rc < 0) || ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0);
+
+            if (!dead && active_profile_.protocol == KeyerProtocol::KiloCwNative) {
+                const char* ping = "\x01PING\n";
+                const ssize_t w = ::write(fd, ping, std::strlen(ping));
+                if (w < 0 && (errno == EIO || errno == ENXIO || errno == EPIPE || errno == EBADF)) {
+                    dead = true;
+                }
+            }
+
+            if (!dead) {
+                return true;
+            }
+
+            // Tear down dead FD cleanly and prepare self-healing reconnect
+            last_error_ = "USB keyer link dropped — attempting automatic reconnect";
+            fd_.store(-1, std::memory_order_relaxed);
+            ::close(fd);
+            last_key_down_ = false;
+            ptt_active_ = false;
+            reconnect_path = last_known_device_path_;
+            reconnect_profile = last_known_profile_;
+            need_reconnect = !reconnect_path.empty();
+        } else if (had_connection_ && !last_known_device_path_.empty()) {
+            reconnect_path = last_known_device_path_;
+            reconnect_profile = last_known_profile_;
+            need_reconnect = true;
+        }
+    }
+
+    if (!need_reconnect) {
+        return false;
+    }
+
+    const bool req_hs = (reconnect_profile.protocol == KeyerProtocol::KiloCwNative ||
+                         reconnect_profile.protocol == KeyerProtocol::WinKeyer);
+    if (open_with_profile(reconnect_path, reconnect_profile, req_hs)) {
+        set_wpm(last_wpm_);
+        set_sidetone_hz(last_sidetone_hz_);
+        return true;
+    }
+    return false;
+#endif
+}
+
+std::string SerialKeyer::poll_progress_echo() {
+    std::string echoed;
+#if !defined(_WIN32)
+    if (fd_.load(std::memory_order_relaxed) < 0) {
+        return echoed;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    const int fd = fd_.load(std::memory_order_relaxed);
+    if (fd < 0 || active_profile_.protocol != KeyerProtocol::KiloCwNative) {
+        return echoed;
+    }
+    char buf[64];
+    const ssize_t n = ::read(fd, buf, sizeof(buf));
+    if (n > 0) {
+        for (ssize_t i = 0; i < n; ++i) {
+            const unsigned char b = static_cast<unsigned char>(buf[i]);
+            if (prev_echo_marker_) {
+                echoed.push_back(static_cast<char>(b));
+                prev_echo_marker_ = false;
+            } else if (b == 0x02) {
+                prev_echo_marker_ = true;
+            }
+        }
+    }
+#endif
+    return echoed;
 }
 
 }  // namespace kilocw::keyer

@@ -22,7 +22,7 @@ struct SettingsView: View {
                 Text("KiloCW SETTINGS")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
-                Text("v0.0.2-alpha")
+                Text("v0.0.4-alpha")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(Color(white: 0.5))
                 Spacer()

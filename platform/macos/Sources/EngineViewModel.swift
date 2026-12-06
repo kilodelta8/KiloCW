@@ -65,6 +65,12 @@ struct TxQueueItemModel: Identifiable, Equatable {
     }
 }
 
+enum QsoGroupMode: String, CaseIterable, Identifiable {
+    case date = "Date"
+    case contest = "Contest"
+    var id: String { rawValue }
+}
+
 struct QsoRecordModel: Identifiable, Equatable {
     let id = UUID()
     let callsign: String
@@ -76,8 +82,14 @@ struct QsoRecordModel: Identifiable, Equatable {
     let mode: String
     let rstSent: String
     let rstRcvd: String
+    let contestId: String
     let comment: String
     let notes: String
+
+    var formattedDateHeader: String {
+        guard qsoDate.count == 8 else { return qsoDate.isEmpty ? "Unknown Date" : qsoDate }
+        return "\(qsoDate.prefix(4))-\(qsoDate.dropFirst(4).prefix(2))-\(qsoDate.dropFirst(6).prefix(2))"
+    }
 }
 
 /// Shared waterfall ring buffer updated by the 60 Hz display tick and consumed by MetalWaterfallView.
@@ -150,10 +162,16 @@ final class EngineViewModel: ObservableObject {
     @Published var chatMessages: [ChatMessageModel] = []
     @Published var chatExportToast: String = ""
 
-    // TX Compose & Keyer Presence Gate State
+    // Workspace Pane Visibility & Self-Healing Telemetry
+    @Published var isQsoLoggerVisible: Bool = true
+    @Published var watchdogStatusToast: String = ""
+    @Published var watchdogRecoveries: Int = 0
+
+    // TX Compose & Keyer Presence Gate State (Inline Bottom TX Bar + SAIT)
     @Published var isTxPaneOpen: Bool = false
     @Published var txFocusTrigger: Int = 0
     @Published var txMode: TxModeOption = .sendOnEnter
+    @Published var saitEnabled: Bool = false
     @Published var txWpm: Float = 20.0
     @Published var farnsworthWpm: Float = 0.0  // 0 = disabled
     @Published var txSyncToRx: Bool = true
@@ -190,6 +208,8 @@ final class EngineViewModel: ObservableObject {
     @Published var callsignInput: String = ""
     @Published var rstRcvdInput: String = "599"
     @Published var rstSentInput: String = "599"
+    @Published var stickyContestId: String = ""
+    @Published var logGroupMode: QsoGroupMode = .date
     @Published var notesInput: String = ""
     @Published var qsoCount: Int = 0
     @Published var recentQsos: [QsoRecordModel] = []
@@ -217,6 +237,10 @@ final class EngineViewModel: ObservableObject {
 
     private var uiTimer: Timer?
     private var utcTimer: Timer?
+    private var watchdogTimer: Timer?
+    private var userManuallyStoppedAudio: Bool = false
+    private var userManuallySelectedDevice: Bool = false
+    private var serialWatchdogTick: Int = 0
 
     init() {
         guard let ptr = kilocw_create(48000) else {
@@ -263,6 +287,13 @@ final class EngineViewModel: ObservableObject {
         // Start sidetone audio output immediately (renders silence when idle)
         outputAudioActive = audioManager.startOutput()
 
+        // Zero-Click Priority Audio Auto-Start on Launch:
+        // Immediately start live CoreAudio capture on the highest-priority detected input
+        // so the waterfall, vertical audio strip, and CW decoder run with zero button clicks!
+        if selectedDeviceID != 0 {
+            startAudioInput(autoStarted: true)
+        }
+
         uiTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.pollEngine()
@@ -280,11 +311,24 @@ final class EngineViewModel: ObservableObject {
         if let t = utcTimer {
             RunLoop.main.add(t, forMode: .common)
         }
+
+        // Self-Healing Watchdog Timer (250 ms):
+        //   - Detects stalled CoreAudio input callbacks within 500 ms & seamlessly re-binds/restarts
+        //   - Monitors USB serial keyer health & automatically reconnects on RF/cable drop
+        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.runSelfHealingWatchdog()
+            }
+        }
+        if let t = watchdogTimer {
+            RunLoop.main.add(t, forMode: .common)
+        }
     }
 
     deinit {
         uiTimer?.invalidate()
         utcTimer?.invalidate()
+        watchdogTimer?.invalidate()
         serialMonitor.stop()
         audioManager.stopDeviceChangeMonitoring()
         audioManager.stopInput()
@@ -393,42 +437,71 @@ final class EngineViewModel: ObservableObject {
             return
         }
 
-        // 1. Type C auto-routing: if proprietary KiloCW TRS-USB audio codec is present, switch automatically
-        if autoRouteKiloCw, let kcAudio = devs.first(where: { $0.sourceClass == .kiloCwHardware }) {
-            if selectedDeviceID != kcAudio.deviceID {
-                selectAudioDevice(kcAudio.deviceID, applyMonitorDefault: true)
-            } else {
-                updateActiveAudioMetadata(for: kcAudio)
-            }
-            return
-        }
+        // 1. Always re-evaluate strict 5-tier priority chain on hot-plug arrival or startup:
+        //    P1 KiloCW Hub -> P2 Supported 3rd-Party Rig Interface -> P3 Generic USB -> P4 3.5mm Line-In -> P5 Built-In Mic
+        if autoRouteKiloCw, let topPriority = CoreAudioManager.preferredFallbackDevice(from: devs) {
+            let currentDev = devs.first(where: { $0.deviceID == selectedDeviceID })
+            let shouldPromote = (selectedDeviceID == 0) ||
+                (currentDev == nil) ||
+                (!userManuallySelectedDevice && topPriority.deviceID != selectedDeviceID) ||
+                (hadDevicesBefore && newlyArrivedIDs.contains(topPriority.deviceID) &&
+                    topPriority.priorityRank < (currentDev?.priorityRank ?? 99))
 
-        // 2. If a brand-new USB audio or 3.5mm External Line-In device just hot-plugged, switch to it
-        if hadDevicesBefore {
-            if let hotPlugged = devs.first(where: {
-                newlyArrivedIDs.contains($0.deviceID) &&
-                    ($0.sourceClass == .usbRigAudio || $0.isExternalLineIn)
-            }) {
-                selectAudioDevice(hotPlugged.deviceID, applyMonitorDefault: true)
+            if shouldPromote {
+                selectAudioDevice(topPriority.deviceID, applyMonitorDefault: true, userInitiated: false)
+                if !isAudioRunning && !userManuallyStoppedAudio && !isTestSignalOn {
+                    startAudioInput(autoStarted: true)
+                }
                 return
             }
         }
 
-        // 3. If current selection is missing (e.g. USB unplugged or initial startup), fall back cleanly:
-        //    USB -> 3.5mm External Line-In -> Built-in Mac Microphone (never empty or disabled!)
-        if selectedDeviceID == 0 || !devs.contains(where: { $0.deviceID == selectedDeviceID }) {
-            if let fallback = CoreAudioManager.preferredFallbackDevice(from: devs) {
-                selectAudioDevice(fallback.deviceID, applyMonitorDefault: true)
-            }
-            return
-        }
-
-        // 4. Current device still present: detect 3.5mm TRRS jack insertion/removal on same built-in device
+        // 2. Current device still present: detect 3.5mm TRRS jack insertion/removal on same built-in device
         if let cur = devs.first(where: { $0.deviceID == selectedDeviceID }) {
             let jackChanged = (cur.isExternalLineIn != previousExternalLineIn)
             updateActiveAudioMetadata(for: cur)
             if jackChanged {
                 applyDefaultMonitorPolicy(for: cur)
+            }
+        }
+    }
+
+    private func runSelfHealingWatchdog() {
+        // 1. Audio Stream Watchdog: detect stalled CoreAudio callbacks within 500 ms and seamlessly recover
+        if isAudioRunning && !isTestSignalOn && kilocw_check_audio_stall(handle, 500) {
+            kilocw_record_audio_recovery(handle)
+            watchdogRecoveries = Int(kilocw_get_watchdog_recoveries(handle))
+            audioManager.stopInput()
+            isAudioRunning = false
+            refreshAudioDevices(autoRouteKiloCw: true)
+            if selectedDeviceID != 0 {
+                startAudioInput(autoStarted: true)
+            }
+            showWatchdogToast("Self-healed stalled audio stream (#\(watchdogRecoveries))")
+        }
+
+        // 2. Serial Keyer Watchdog (every ~1.5 s): auto-reconnect dropped USB keyer without crashing
+        serialWatchdogTick += 1
+        if serialWatchdogTick >= 6 {
+            serialWatchdogTick = 0
+            if !isSimulatedKiloCwKeyer && (isKeyerConnected || !selectedSerialPort.isEmpty) {
+                let wasConnected = isKeyerConnected
+                let ok = kilocw_serial_health_check(handle)
+                refreshKeyerStatus()
+                if wasConnected && !ok {
+                    showWatchdogToast("USB Keyer dropped — polling for reconnect…")
+                } else if !wasConnected && ok {
+                    showWatchdogToast("USB Keyer reconnected & verified")
+                }
+            }
+        }
+    }
+
+    private func showWatchdogToast(_ msg: String) {
+        watchdogStatusToast = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+            if self?.watchdogStatusToast == msg {
+                self?.watchdogStatusToast = ""
             }
         }
     }
@@ -480,33 +553,46 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    func toggleAudioInput() {
-        if isAudioRunning {
-            audioManager.stopInput()
-            isAudioRunning = false
+    func startAudioInput(autoStarted: Bool = false) {
+        if isTestSignalOn {
+            setTestSignal(false)
+        }
+        if selectedDeviceID == 0 {
+            refreshAudioDevices(autoRouteKiloCw: true)
+        }
+        if isSpeakerMonitorOn && !outputAudioActive {
+            outputAudioActive = audioManager.startOutput()
+        }
+        switch audioManager.startInput(deviceID: selectedDeviceID) {
+        case .success:
+            isAudioRunning = true
+            userManuallyStoppedAudio = false
             audioStatusMessage = ""
-        } else {
-            if isTestSignalOn {
-                setTestSignal(false)
-            }
-            if selectedDeviceID == 0 {
-                refreshAudioDevices(autoRouteKiloCw: true)
-            }
-            if isSpeakerMonitorOn && !outputAudioActive {
-                outputAudioActive = audioManager.startOutput()
-            }
-            switch audioManager.startInput(deviceID: selectedDeviceID) {
-            case .success:
-                isAudioRunning = true
-                audioStatusMessage = ""
-            case .failure(let err):
-                isAudioRunning = false
+            kilocw_mark_audio_stream_started(handle)
+        case .failure(let err):
+            isAudioRunning = false
+            if !autoStarted {
                 audioStatusMessage = "Audio error: \(err.localizedDescription)"
             }
         }
     }
 
-    func selectAudioDevice(_ devID: AudioDeviceID, applyMonitorDefault: Bool = true) {
+    func toggleAudioInput() {
+        if isAudioRunning {
+            audioManager.stopInput()
+            isAudioRunning = false
+            userManuallyStoppedAudio = true
+            audioStatusMessage = ""
+        } else {
+            userManuallyStoppedAudio = false
+            startAudioInput(autoStarted: false)
+        }
+    }
+
+    func selectAudioDevice(_ devID: AudioDeviceID, applyMonitorDefault: Bool = true, userInitiated: Bool = true) {
+        if userInitiated {
+            userManuallySelectedDevice = true
+        }
         selectedDeviceID = devID
         if let dev = inputDevices.first(where: { $0.deviceID == devID }) {
             updateActiveAudioMetadata(for: dev)
@@ -520,6 +606,7 @@ final class EngineViewModel: ObservableObject {
             case .success:
                 isAudioRunning = true
                 audioStatusMessage = ""
+                kilocw_mark_audio_stream_started(handle)
             case .failure(let err):
                 isAudioRunning = false
                 audioStatusMessage = "Audio error: \(err.localizedDescription)"
@@ -630,7 +717,19 @@ final class EngineViewModel: ObservableObject {
 
     func setTxMode(_ mode: TxModeOption) {
         txMode = mode
+        saitEnabled = (mode == .sendAsYouType)
         kilocw_set_tx_mode(handle, Int32(mode.rawValue))
+    }
+
+    func setSaitEnabled(_ enabled: Bool) {
+        saitEnabled = enabled
+        let mode: TxModeOption = enabled ? .sendAsYouType : .sendOnEnter
+        txMode = mode
+        kilocw_set_tx_mode(handle, Int32(mode.rawValue))
+    }
+
+    func toggleQsoLogger() {
+        isQsoLoggerVisible.toggle()
     }
 
     func setTxWpm(_ wpm: Float) {
@@ -888,6 +987,7 @@ final class EngineViewModel: ObservableObject {
         writeCString("CW", to: &rec.mode)
         writeCString(rstSentInput.isEmpty ? "599" : rstSentInput, to: &rec.rst_sent)
         writeCString(rstRcvdInput.isEmpty ? "599" : rstRcvdInput, to: &rec.rst_rcvd)
+        writeCString(stickyContestId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), to: &rec.contest_id)
         writeCString(notesInput.trimmingCharacters(in: .whitespacesAndNewlines), to: &rec.comment)
         // Leave rec.notes empty so core engine automatically embeds the active RX/TX chat transcript into ADIF <NOTES>
 
@@ -906,10 +1006,15 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
+    var loggedContestIDs: [String] {
+        let ids = Set(recentQsos.map { $0.contestId.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        return ids.sorted()
+    }
+
     func exportAdifPanel() {
         let panel = NSSavePanel()
-        panel.title = "Export ADIF 3.1.4 Logbook"
-        panel.nameFieldStringValue = "kilocw_\(utcDate.isEmpty ? "log" : utcDate).adi"
+        panel.title = "Export All QSOs (ADIF 3.1.4)"
+        panel.nameFieldStringValue = "kilocw_all_\(utcDate.isEmpty ? "log" : utcDate).adi"
         panel.canCreateDirectories = true
         if let adiType = UTType(filenameExtension: "adi") {
             panel.allowedContentTypes = [adiType]
@@ -918,6 +1023,54 @@ final class EngineViewModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             let ok = url.path.withCString { kilocw_export_adif(handle, $0) }
             showLogToast(ok ? "Exported \(qsoCount) QSO(s) to \(url.lastPathComponent)" : "ADIF export failed")
+        }
+    }
+
+    func exportAdifByContestPanel(contestId: String) {
+        let clean = contestId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !clean.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Contest \(clean) (ADIF 3.1.4)"
+        panel.nameFieldStringValue = "kilocw_\(clean)_\(utcDate.isEmpty ? "log" : utcDate).adi"
+        panel.canCreateDirectories = true
+        if let adiType = UTType(filenameExtension: "adi") {
+            panel.allowedContentTypes = [adiType]
+        }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let ok = url.path.withCString { pathPtr in
+                clean.withCString { cPtr in
+                    kilocw_export_adif_by_contest(handle, pathPtr, cPtr)
+                }
+            }
+            showLogToast(ok ? "Exported \(clean) QSOs to \(url.lastPathComponent)" : "Contest export failed")
+        }
+    }
+
+    func exportAdifByDateRangePanel(startDate: Date, endDate: Date) {
+        let fmt = DateFormatter()
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
+        fmt.dateFormat = "yyyyMMdd"
+        let sStr = fmt.string(from: min(startDate, endDate))
+        let eStr = fmt.string(from: max(startDate, endDate))
+
+        let panel = NSSavePanel()
+        panel.title = "Export QSOs \(sStr)–\(eStr) UTC (ADIF 3.1.4)"
+        panel.nameFieldStringValue = "kilocw_\(sStr)_\(eStr).adi"
+        panel.canCreateDirectories = true
+        if let adiType = UTType(filenameExtension: "adi") {
+            panel.allowedContentTypes = [adiType]
+        }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let ok = url.path.withCString { pathPtr in
+                sStr.withCString { sPtr in
+                    eStr.withCString { ePtr in
+                        kilocw_export_adif_by_date_range(handle, pathPtr, sPtr, ePtr)
+                    }
+                }
+            }
+            showLogToast(ok ? "Exported \(sStr)–\(eStr) to \(url.lastPathComponent)" : "Date range export failed")
         }
     }
 
@@ -946,7 +1099,7 @@ final class EngineViewModel: ObservableObject {
 
     private func reloadQsoState() {
         qsoCount = Int(kilocw_get_qso_count(handle))
-        var raw = [KiloCWQsoRecord](repeating: KiloCWQsoRecord(), count: 50)
+        var raw = [KiloCWQsoRecord](repeating: KiloCWQsoRecord(), count: 250)
         let n = Int(kilocw_get_recent_qsos(handle, &raw, raw.count))
         var list: [QsoRecordModel] = []
         list.reserveCapacity(n)
@@ -962,6 +1115,7 @@ final class EngineViewModel: ObservableObject {
                 mode: readCString(r.mode),
                 rstSent: readCString(r.rst_sent),
                 rstRcvd: readCString(r.rst_rcvd),
+                contestId: readCString(r.contest_id),
                 comment: readCString(r.comment),
                 notes: readCString(r.notes)
             ))

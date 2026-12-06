@@ -180,6 +180,7 @@ std::string AdifLogger::format_record(const QsoRecord& rec) {
     push("MODE", rec.mode.empty() ? "CW" : to_upper(rec.mode));
     push("RST_SENT", rec.rst_sent.empty() ? "599" : rec.rst_sent);
     push("RST_RCVD", rec.rst_rcvd.empty() ? "599" : rec.rst_rcvd);
+    push("CONTEST_ID", to_upper(rec.contest_id));
     push("COMMENT", rec.comment);
 
     const std::string notes_field = format_multiline_field("NOTES", rec.notes);
@@ -264,6 +265,7 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
         else if (tag == "MODE") current.mode = val;
         else if (tag == "RST_SENT") current.rst_sent = val;
         else if (tag == "RST_RCVD") current.rst_rcvd = val;
+        else if (tag == "CONTEST_ID") current.contest_id = val;
         else if (tag == "COMMENT") current.comment = val;
         else if (tag == "NOTES") current.notes = val;
     }
@@ -281,19 +283,85 @@ bool AdifLogger::set_log_path(const std::string& path) {
 
     std::error_code ec;
     const std::filesystem::path p(log_path_);
+    const std::filesystem::path bak(log_path_ + ".bak");
     if (p.has_parent_path()) {
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    if (std::filesystem::exists(p, ec)) {
-        std::ifstream ifs(p);
-        if (ifs.is_open()) {
-            std::ostringstream ss;
-            ss << ifs.rdbuf();
-            records_ = parse_adif_content(ss.str());
+    auto read_file_records = [](const std::filesystem::path& fpath) -> std::vector<QsoRecord> {
+        std::ifstream ifs(fpath);
+        if (!ifs.is_open()) {
+            return {};
         }
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        return parse_adif_content(ss.str());
+    };
+
+    if (std::filesystem::exists(p, ec)) {
+        records_ = read_file_records(p);
+        // Self-healing backup recovery: if primary log was truncated/corrupted (0 valid QSOs)
+        // while a valid .bak exists, automatically restore from backup.
+        if (records_.empty() && std::filesystem::exists(bak, ec)) {
+            auto recovered = read_file_records(bak);
+            if (!recovered.empty()) {
+                records_ = std::move(recovered);
+                (void)write_atomic(log_path_, records_, false);
+            }
+        }
+    } else if (std::filesystem::exists(bak, ec)) {
+        records_ = read_file_records(bak);
+        return write_atomic(log_path_, records_, false);
     } else {
         return ensure_file_with_header();
+    }
+    return true;
+}
+
+bool AdifLogger::write_atomic(const std::string& dest_path,
+                              const std::vector<QsoRecord>& recs,
+                              bool maintain_backup) const {
+    if (dest_path.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path target(dest_path);
+    if (target.has_parent_path()) {
+        std::filesystem::create_directories(target.parent_path(), ec);
+    }
+
+    const std::filesystem::path tmp_path(dest_path + ".tmp");
+    const std::filesystem::path bak_path(dest_path + ".bak");
+
+    {
+        std::ofstream ofs(tmp_path, std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!ofs.is_open()) {
+            return false;
+        }
+        ofs << format_header();
+        for (const auto& rec : recs) {
+            ofs << format_record(rec);
+        }
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            std::filesystem::remove(tmp_path, ec);
+            return false;
+        }
+    }
+
+    // Preserve previous valid primary file as .bak before atomic swap
+    if (maintain_backup && std::filesystem::exists(target, ec) && std::filesystem::file_size(target, ec) > 0) {
+        std::filesystem::copy_file(target, bak_path, std::filesystem::copy_options::overwrite_existing, ec);
+    }
+
+    std::filesystem::rename(tmp_path, target, ec);
+    if (ec) {
+        // Fallback copy+remove if rename across devices fails
+        ec.clear();
+        std::filesystem::copy_file(tmp_path, target, std::filesystem::copy_options::overwrite_existing, ec);
+        std::filesystem::remove(tmp_path, ec);
+        return !ec;
     }
     return true;
 }
@@ -304,17 +372,8 @@ bool AdifLogger::ensure_file_with_header() const {
     }
     std::error_code ec;
     const std::filesystem::path p(log_path_);
-    if (p.has_parent_path()) {
-        std::filesystem::create_directories(p.parent_path(), ec);
-    }
     if (!std::filesystem::exists(p, ec) || std::filesystem::file_size(p, ec) == 0) {
-        std::ofstream ofs(p, std::ios::out | std::ios::trunc);
-        if (!ofs.is_open()) {
-            return false;
-        }
-        ofs << format_header();
-        ofs.flush();
-        return ofs.good();
+        return write_atomic(log_path_, {}, false);
     }
     return true;
 }
@@ -347,44 +406,47 @@ bool AdifLogger::log_qso(QsoRecord record) {
     if (record.rst_rcvd.empty()) {
         record.rst_rcvd = "599";
     }
+    record.contest_id = to_upper(sanitize_adif_value(record.contest_id));
     record.comment = sanitize_adif_value(record.comment);
 
     records_.push_back(record);
 
     if (!log_path_.empty()) {
-        if (!ensure_file_with_header()) {
-            return false;
-        }
-        std::ofstream ofs(log_path_, std::ios::out | std::ios::app);
-        if (!ofs.is_open()) {
-            return false;
-        }
-        ofs << format_record(record);
-        ofs.flush();
-        return ofs.good();
+        return write_atomic(log_path_, records_, true);
     }
     return true;
 }
 
 bool AdifLogger::export_adif(const std::string& dest_path) const {
-    if (dest_path.empty()) {
-        return false;
-    }
-    std::error_code ec;
-    const std::filesystem::path p(dest_path);
-    if (p.has_parent_path()) {
-        std::filesystem::create_directories(p.parent_path(), ec);
-    }
-    std::ofstream ofs(p, std::ios::out | std::ios::trunc);
-    if (!ofs.is_open()) {
-        return false;
-    }
-    ofs << format_header();
+    return write_atomic(dest_path, records_, false);
+}
+
+bool AdifLogger::export_adif_by_contest(const std::string& dest_path,
+                                        const std::string& contest_id) const {
+    const std::string target = to_upper(trim(contest_id));
+    std::vector<QsoRecord> filtered;
     for (const auto& rec : records_) {
-        ofs << format_record(rec);
+        if (to_upper(trim(rec.contest_id)) == target) {
+            filtered.push_back(rec);
+        }
     }
-    ofs.flush();
-    return ofs.good();
+    return write_atomic(dest_path, filtered, false);
+}
+
+bool AdifLogger::export_adif_by_date_range(const std::string& dest_path,
+                                           const std::string& start_date_yyyymmdd,
+                                           const std::string& end_date_yyyymmdd) const {
+    const std::string start = trim(start_date_yyyymmdd);
+    const std::string end = trim(end_date_yyyymmdd);
+    std::vector<QsoRecord> filtered;
+    for (const auto& rec : records_) {
+        const bool ge_start = start.empty() || rec.qso_date >= start;
+        const bool le_end = end.empty() || rec.qso_date <= end;
+        if (ge_start && le_end) {
+            filtered.push_back(rec);
+        }
+    }
+    return write_atomic(dest_path, filtered, false);
 }
 
 }  // namespace kilocw::adif

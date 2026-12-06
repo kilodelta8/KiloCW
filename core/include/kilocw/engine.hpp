@@ -141,8 +141,21 @@ public:
     std::string log_path() const;
     bool log_qso(const QsoRecord& record);
     bool export_adif(const std::string& dest_path) const;
+    bool export_adif_by_contest(const std::string& dest_path, const std::string& contest_id) const;
+    bool export_adif_by_date_range(const std::string& dest_path,
+                                   const std::string& start_date_yyyymmdd,
+                                   const std::string& end_date_yyyymmdd) const;
     std::vector<QsoRecord> recent_qsos() const;
     size_t qso_count() const;
+
+    // --- Runtime Self-Healing & Watchdogs ---
+    bool check_audio_stall_ms(int64_t timeout_ms) const;
+    void mark_audio_stream_started();
+    void record_audio_watchdog_recovery();
+    uint64_t watchdog_recovery_count() const noexcept {
+        return watchdog_recoveries_.load(std::memory_order_relaxed);
+    }
+    bool check_serial_keyer_health();
 
     // --- OrdnanceOS Team Sync Scaffold ---
     void configure_ordnance_sync(const net::OrdnanceSyncConfig& cfg);
@@ -171,6 +184,8 @@ private:
     std::atomic<bool> speaker_monitor_enabled_{false};
     std::atomic<float> speaker_monitor_volume_{0.65f};
     std::atomic<int> rx_sample_rate_{kDefaultSampleRate};
+    std::atomic<int64_t> last_rx_audio_ms_{0};
+    std::atomic<uint64_t> watchdog_recoveries_{0};
 
     dsp::MonitorRingBuffer monitor_ring_;
     std::vector<float> monitor_scratch_;

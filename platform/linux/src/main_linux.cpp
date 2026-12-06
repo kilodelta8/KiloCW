@@ -143,6 +143,7 @@ int main(int argc, char** argv) {
               << "Press Ctrl+C to quit. (GTK4 / SDL2 UI mounts cleanly on top of this engine & HAL.)\n\n";
 
     std::vector<float> fallback_buf(960, 0.0f);
+    int watchdog_ticks = 0;
     while (g_running.load()) {
         if (!out_ok && test_signal) {
             engine.render_tx_audio(fallback_buf.data(), fallback_buf.size(), kilocw::kDefaultSampleRate);
@@ -150,6 +151,21 @@ int main(int argc, char** argv) {
         const std::string rx = engine.drain_rx_text();
         if (!rx.empty()) {
             std::cout << rx << std::flush;
+        }
+        if (++watchdog_ticks >= 25) {  // every ~500 ms
+            watchdog_ticks = 0;
+            if (in_ok && !test_signal && engine.check_audio_stall_ms(500)) {
+                audio->stop_input();
+                in_ok = audio->start_input(audio_dev, kilocw::kDefaultSampleRate,
+                                           [&](const float* buf, size_t n, int sr) {
+                                               engine.set_sample_rate(sr);
+                                               engine.process_rx_audio(buf, n);
+                                           });
+                engine.record_audio_watchdog_recovery();
+            }
+            if (!serial_path.empty()) {
+                (void)engine.check_serial_keyer_health();
+            }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

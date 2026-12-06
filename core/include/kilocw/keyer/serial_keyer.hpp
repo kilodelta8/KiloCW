@@ -53,6 +53,13 @@ public:
     void set_sidetone_hz(float freq_hz);
     void abort() override;
 
+    // Self-healing link health check (sends \x01PING\n on KiloCW Native, detects dropped FD,
+    // and attempts clean close + re-open + \x01ID?\n re-handshake if the port dropped).
+    bool check_health_and_reconnect();
+
+    // Non-blocking poll for \x02<char> character progress echoes from KiloCW Keyer Hub.
+    std::string poll_progress_echo();
+
 private:
     bool configure_termios_locked(int fd, int baud_rate, int stop_bits);
     bool perform_kilocw_handshake_locked(int fd, const KeyerProfile& profile);
@@ -68,6 +75,12 @@ private:
     bool last_key_down_ = false;
     bool ptt_active_ = false;
     std::string device_path_;
+    std::string last_known_device_path_;
+    KeyerProfile last_known_profile_{};
+    float last_wpm_ = kDefaultTxWpm;
+    float last_sidetone_hz_ = kDefaultSidetoneHz;
+    bool had_connection_ = false;
+    bool prev_echo_marker_ = false;
     std::string firmware_banner_;
     std::string last_error_;
 };

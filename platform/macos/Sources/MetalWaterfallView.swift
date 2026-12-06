@@ -298,7 +298,7 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
 }
 
 /// Complete waterfall panel with frequency ruler (200 - 1200 Hz), locked frequency pill,
-/// hover tooltip, and click-to-lock / scroll-wheel interaction.
+/// hover tooltip, click-to-lock / scroll-wheel interaction, and docked vertical audio level strip.
 struct WaterfallPanelView: View {
     @ObservedObject var vm: EngineViewModel
     @State private var hoverFreqHz: Float? = nil
@@ -306,73 +306,159 @@ struct WaterfallPanelView: View {
     private let tickFreqs: [Int] = [200, 400, 600, 800, 1000, 1200]
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Frequency ruler strip
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Color(red: 0.055, green: 0.075, blue: 0.11)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                // Frequency ruler strip
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Color(red: 0.055, green: 0.075, blue: 0.11)
 
-                    ForEach(tickFreqs, id: \.self) { hz in
-                        let norm = CGFloat(Float(hz) - KILOCW_WATERFALL_MIN_HZ) /
+                        ForEach(tickFreqs, id: \.self) { hz in
+                            let norm = CGFloat(Float(hz) - KILOCW_WATERFALL_MIN_HZ) /
+                                CGFloat(KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ)
+                            let x = norm * geo.size.width
+                            Text("\(hz)")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundColor(Color(white: 0.58))
+                                .position(x: min(max(x, 18), geo.size.width - 20), y: 10)
+                        }
+
+                        // Active lock frequency indicator pill
+                        let lockNorm = CGFloat(vm.lockFreqHz - KILOCW_WATERFALL_MIN_HZ) /
                             CGFloat(KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ)
-                        let x = norm * geo.size.width
-                        Text("\(hz)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundColor(Color(white: 0.58))
-                            .position(x: min(max(x, 18), geo.size.width - 20), y: 10)
+                        let lockX = min(max(lockNorm * geo.size.width, 36), geo.size.width - 36)
+                        Text("\(Int(vm.lockFreqHz.rounded())) Hz")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(vm.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14))
+                            .cornerRadius(3)
+                            .position(x: lockX, y: 10)
                     }
+                }
+                .frame(height: 20)
 
-                    // Active lock frequency indicator pill
-                    let lockNorm = CGFloat(vm.lockFreqHz - KILOCW_WATERFALL_MIN_HZ) /
-                        CGFloat(KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ)
-                    let lockX = min(max(lockNorm * geo.size.width, 36), geo.size.width - 36)
-                    Text("\(Int(vm.lockFreqHz.rounded())) Hz")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(vm.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14))
-                        .cornerRadius(3)
-                        .position(x: lockX, y: 10)
+                // Hardware-accelerated Metal waterfall canvas
+                ZStack(alignment: .topTrailing) {
+                    MetalWaterfallCanvas(
+                        buffer: vm.waterfallBuffer,
+                        lockFreqHz: vm.lockFreqHz,
+                        keyDown: vm.isRxKeyDown,
+                        colorMapIndex: vm.waterfallColorMap.rawValue,
+                        hoverFreqHz: $hoverFreqHz,
+                        onSelectFrequency: { vm.setLockFrequency($0) },
+                        onNudgeFrequency: { vm.nudgeLockFrequency($0) }
+                    )
+
+                    HStack(spacing: 8) {
+                        if let h = hoverFreqHz {
+                            Text("CURSOR \(Int(h.rounded())) Hz")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundColor(Color(red: 0.65, green: 0.88, blue: 1.0))
+                        }
+                        Text("Click to lock  •  Scroll / ←→ ±5 Hz")
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
+                            .foregroundColor(Color(white: 0.65))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.55))
+                    .cornerRadius(4)
+                    .padding(6)
+                    .allowsHitTesting(false)
                 }
             }
-            .frame(height: 20)
 
-            // Hardware-accelerated Metal waterfall canvas
-            ZStack(alignment: .topTrailing) {
-                MetalWaterfallCanvas(
-                    buffer: vm.waterfallBuffer,
-                    lockFreqHz: vm.lockFreqHz,
-                    keyDown: vm.isRxKeyDown,
-                    colorMapIndex: vm.waterfallColorMap.rawValue,
-                    hoverFreqHz: $hoverFreqHz,
-                    onSelectFrequency: { vm.setLockFrequency($0) },
-                    onNudgeFrequency: { vm.nudgeLockFrequency($0) }
-                )
-
-                // Subtle status/hover HUD in top-right corner of waterfall
-                HStack(spacing: 8) {
-                    if let h = hoverFreqHz {
-                        Text("CURSOR \(Int(h.rounded())) Hz")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Color(red: 0.65, green: 0.88, blue: 1.0))
-                    }
-                    Text("Click to lock  •  Scroll / ←→ ±5 Hz")
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .foregroundColor(Color(white: 0.65))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.black.opacity(0.55))
-                .cornerRadius(4)
-                .padding(6)
-                .allowsHitTesting(false)
-            }
+            // Slim Vertical Incoming Audio Level Meter Strip docked right beside the waterfall
+            VerticalWaterfallAudioMeter(
+                rmsDb: vm.rmsDb,
+                peakDb: vm.peakDb,
+                clipping: vm.isClipping
+            )
+            .frame(width: 26)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// Vertical real-time RMS + Peak-Hold Audio Level Strip with 0 dBFS clipping LED.
+private struct VerticalWaterfallAudioMeter: View {
+    let rmsDb: Float
+    let peakDb: Float
+    let clipping: Bool
+
+    private let segmentCount = 24
+
+    private func dbToNorm(_ db: Float) -> CGFloat {
+        // Map [-60 dBFS, 0 dBFS] -> [0, 1]
+        let clamped = min(max(db, -60.0), 0.0)
+        return CGFloat((clamped + 60.0) / 60.0)
+    }
+
+    private func segmentColor(indexFromBottom idx: Int) -> Color {
+        let frac = Double(idx + 1) / Double(segmentCount)
+        if frac >= 0.90 {
+            return Color.red
+        } else if frac >= 0.70 {
+            return Color(red: 1.0, green: 0.80, blue: 0.12)
+        } else {
+            return Color(red: 0.18, green: 0.88, blue: 0.48)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            // Top 0 dBFS Clipping Indicator LED
+            Text("0dB")
+                .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                .foregroundColor(clipping ? .white : Color(white: 0.42))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 2)
+                .background(clipping ? Color.red : Color.black.opacity(0.55))
+                .cornerRadius(2)
+
+            // Segmented RMS + Peak-Hold Column
+            GeometryReader { geo in
+                let rmsNorm = dbToNorm(rmsDb)
+                let peakNorm = dbToNorm(peakDb)
+                let activeSegments = Int((rmsNorm * CGFloat(segmentCount)).rounded(.down))
+                let peakSegment = Int((peakNorm * CGFloat(segmentCount)).rounded(.down)) - 1
+
+                VStack(spacing: 1.5) {
+                    ForEach((0..<segmentCount).reversed(), id: \.self) { idx in
+                        let isLit = idx < activeSegments
+                        let isPeak = (peakDb > -57.0) && (idx == min(max(peakSegment, 0), segmentCount - 1))
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(
+                                isPeak
+                                    ? (idx >= Int(Double(segmentCount) * 0.9) ? Color.red : Color.white)
+                                    : (isLit ? segmentColor(indexFromBottom: idx) : Color.white.opacity(0.07))
+                            )
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+
+            // Bottom live dB numeric micro-readout
+            Text(rmsDb <= -60.0 ? "-∞" : String(format: "%.0f", rmsDb))
+                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(clipping ? .red : Color(white: 0.58))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 3)
+        .padding(.vertical, 4)
+        .background(Color(red: 0.045, green: 0.06, blue: 0.09))
+        .overlay(
+            Rectangle()
+                .frame(width: 1)
+                .foregroundColor(Color.white.opacity(0.08)),
+            alignment: .leading
+        )
+        .help(String(format: "Incoming Audio Level — RMS: %.1f dBFS, Peak: %.1f dBFS", rmsDb, peakDb))
     }
 }

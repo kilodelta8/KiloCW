@@ -44,15 +44,25 @@ void GoertzelDetector::reset() noexcept {
 }
 
 bool GoertzelDetector::process_sample(float sample, float& out_magnitude) noexcept {
+    if (!std::isfinite(sample)) {
+        sample = 0.0f;
+    }
     const float x = sample * window_[count_];
     const float s0 = x + coeff_ * s1_ - s2_;
+    if (!std::isfinite(s0)) {
+        reset();
+        out_magnitude = 0.0f;
+        return false;
+    }
     s2_ = s1_;
     s1_ = s0;
     ++count_;
 
     if (count_ >= block_size_) {
         const float power = s1_ * s1_ + s2_ * s2_ - coeff_ * s1_ * s2_;
-        out_magnitude = std::sqrt(std::max(power, 0.0f)) / window_sum_;
+        out_magnitude = std::isfinite(power)
+                            ? (std::sqrt(std::max(power, 0.0f)) / window_sum_)
+                            : 0.0f;
         count_ = 0;
         s1_ = 0.0f;
         s2_ = 0.0f;

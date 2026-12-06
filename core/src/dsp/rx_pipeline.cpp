@@ -102,7 +102,15 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
     const size_t clip_hold_len = static_cast<size_t>(sample_rate_ / 2);  // hold clip LED 0.5 s
 
     for (size_t i = 0; i < count; ++i) {
-        const float x = samples[i];
+        float x = samples[i];
+        if (!std::isfinite(x)) {
+            // Self-healing NaN/Inf anomaly guard: sanitize sample & reset filters cleanly
+            bp1_.reset();
+            bp2_.reset();
+            bp3_.reset();
+            goertzel_.reset();
+            x = 0.0f;
+        }
         const float ax = std::abs(x);
 
         // Input metering

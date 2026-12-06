@@ -50,9 +50,10 @@ public:
     // Register a custom user/OEM keyer profile at runtime.
     void register_profile(KeyerProfile profile);
 
-    // Canonical proprietary KiloCW USB VID/PID (pid.codes open-source VID 0x1209, PID 0x4B43 "KC")
+    // Canonical proprietary KiloCW USB VID/PID (pid.codes 0x1209:0x4B43) & Espressif ESP32-S3 VID (0x303A)
     static constexpr uint16_t kKiloCwVid = 0x1209;
     static constexpr uint16_t kKiloCwPid = 0x4B43;
+    static constexpr uint16_t kEspressifVid = 0x303A;
 
 private:
     std::vector<KeyerProfile> profiles_;

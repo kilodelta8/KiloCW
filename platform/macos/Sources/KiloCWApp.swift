@@ -36,6 +36,13 @@ struct KiloCWApp: App {
                 }
                 .keyboardShortcut(",", modifiers: [.command])
             }
+            CommandGroup(after: .windowSize) {
+                Divider()
+                Button(vm.isQsoLoggerVisible ? "Hide QSL Logger" : "Show QSL Logger") {
+                    vm.toggleQsoLogger()
+                }
+                .keyboardShortcut("l", modifiers: [.command])
+            }
             CommandMenu("CW") {
                 Button("Toggle TX Compose") {
                     vm.toggleTxPane()

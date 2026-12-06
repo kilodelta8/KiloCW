@@ -14,6 +14,7 @@ struct AudioBarView: View {
     private var sourceBadgeColor: Color {
         switch vm.activeAudioSourceClass {
         case .kiloCwHardware: return Color(red: 0.22, green: 0.90, blue: 0.55)
+        case .thirdPartyRadio: return Color(red: 0.35, green: 0.85, blue: 1.0)
         case .usbRigAudio: return Color.cyan
         case .builtInTrrs: return Color(red: 1.0, green: 0.72, blue: 0.14)
         case .unknown: return Color(white: 0.55)
@@ -266,6 +267,18 @@ struct AudioBarView: View {
             .help(vm.isTextTxUnlocked
                   ? "Toggle TX Compose & FIFO Queue pane (Cmd+I / Ctrl+I)"
                   : "Manual Key Mode — Connect USB Keyer to unlock Text TX")
+
+            // Compact Hide/Show QSL Logger Pane Toggle (Cmd+L)
+            Button(action: { vm.toggleQsoLogger() }) {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(vm.isQsoLoggerVisible ? Color.cyan : Color(white: 0.55))
+                    .padding(5)
+                    .background(vm.isQsoLoggerVisible ? Color.cyan.opacity(0.14) : Color.white.opacity(0.07))
+                    .cornerRadius(4)
+            }
+            .buttonStyle(.plain)
+            .help(vm.isQsoLoggerVisible ? "Hide QSL Logger Pane (⌘L)" : "Show QSL Logger Pane (⌘L)")
 
             // Settings Button (Cmd+,)
             Button(action: { vm.showSettingsSheet = true }) {

@@ -4,9 +4,18 @@
 #include "kilocw/engine.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace kilocw {
+
+namespace {
+int64_t monotonic_ms() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+}  // namespace
 
 KiloCWEngine::KiloCWEngine(int sample_rate)
     : rx_pipeline_(sample_rate), test_gen_(sample_rate) {
@@ -64,6 +73,7 @@ void KiloCWEngine::process_rx_audio(const float* samples, size_t count) {
     if (samples == nullptr || count == 0) {
         return;
     }
+    last_rx_audio_ms_.store(monotonic_ms(), std::memory_order_relaxed);
 
     // Push live incoming RX audio into lock-free pass-through ring buffer
     // (only when Speaker Monitor is enabled and not actively transmitting to avoid feedback)
@@ -523,6 +533,51 @@ bool KiloCWEngine::log_qso(const QsoRecord& record) {
 bool KiloCWEngine::export_adif(const std::string& dest_path) const {
     std::lock_guard<std::mutex> lock(adif_mu_);
     return adif_logger_.export_adif(dest_path);
+}
+
+bool KiloCWEngine::export_adif_by_contest(const std::string& dest_path,
+                                          const std::string& contest_id) const {
+    std::lock_guard<std::mutex> lock(adif_mu_);
+    return adif_logger_.export_adif_by_contest(dest_path, contest_id);
+}
+
+bool KiloCWEngine::export_adif_by_date_range(const std::string& dest_path,
+                                             const std::string& start_date_yyyymmdd,
+                                             const std::string& end_date_yyyymmdd) const {
+    std::lock_guard<std::mutex> lock(adif_mu_);
+    return adif_logger_.export_adif_by_date_range(dest_path, start_date_yyyymmdd, end_date_yyyymmdd);
+}
+
+bool KiloCWEngine::check_audio_stall_ms(int64_t timeout_ms) const {
+    if (test_signal_enabled_.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const int64_t last = last_rx_audio_ms_.load(std::memory_order_relaxed);
+    if (last <= 0) {
+        return false;
+    }
+    return (monotonic_ms() - last) >= std::max<int64_t>(timeout_ms, 200);
+}
+
+void KiloCWEngine::mark_audio_stream_started() {
+    last_rx_audio_ms_.store(monotonic_ms(), std::memory_order_relaxed);
+}
+
+void KiloCWEngine::record_audio_watchdog_recovery() {
+    watchdog_recoveries_.fetch_add(1, std::memory_order_relaxed);
+    last_rx_audio_ms_.store(monotonic_ms(), std::memory_order_relaxed);
+    monitor_ring_.clear();
+}
+
+bool KiloCWEngine::check_serial_keyer_health() {
+    if (simulated_keyer_enabled_.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    const bool ok = serial_keyer_.check_health_and_reconnect();
+    if (!ok && !is_text_tx_unlocked()) {
+        tx_abort();
+    }
+    return ok;
 }
 
 std::vector<QsoRecord> KiloCWEngine::recent_qsos() const {

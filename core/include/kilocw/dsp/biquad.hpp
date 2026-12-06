@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include <cmath>
+
 namespace kilocw::dsp {
 
-// Direct Form II Transposed biquad filter (lowpass / bandpass).
+// Direct Form II Transposed biquad filter (lowpass / bandpass) with self-healing NaN/Inf guard.
 class Biquad {
 public:
     Biquad() = default;
@@ -15,9 +17,16 @@ public:
     void reset() noexcept;
 
     inline float process(float x) noexcept {
+        if (!std::isfinite(x)) {
+            x = 0.0f;
+        }
         const float y = b0_ * x + z1_;
         z1_ = b1_ * x - a1_ * y + z2_;
         z2_ = b2_ * x - a2_ * y;
+        if (!std::isfinite(y) || !std::isfinite(z1_) || !std::isfinite(z2_)) {
+            reset();
+            return 0.0f;
+        }
         return y;
     }
 

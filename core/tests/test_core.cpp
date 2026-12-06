@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -459,6 +460,90 @@ void test_speaker_monitor_passthrough_and_tx_automute() {
     CHECK(peak_resumed > 0.30f, "Speaker Monitor must resume passing RX audio once TX ends");
 }
 
+void test_self_healing_dsp_and_adif_backup_and_filters() {
+    // 1. Self-healing DSP NaN/Inf guard
+    kilocw::dsp::RxPipeline rx(48000);
+    rx.set_lock_frequency(700.0f);
+    std::vector<float> bad(256, 0.0f);
+    bad[10] = std::numeric_limits<float>::quiet_NaN();
+    bad[42] = std::numeric_limits<float>::infinity();
+    bad[99] = -std::numeric_limits<float>::infinity();
+    rx.process_samples(bad.data(), bad.size());
+    const auto tel = rx.telemetry();
+    CHECK(std::isfinite(tel.snr_db) && std::isfinite(tel.signal_level) && std::isfinite(tel.estimated_wpm),
+          "DSP pipeline must remain finite and self-heal after NaN/Inf input samples");
+
+    // 2. Atomic ADIF persistence, backup recovery, <CONTEST_ID>, and filtered exports
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_v004_adif_test";
+    std::filesystem::remove_all(tmp_dir);
+    const std::string log_path = (tmp_dir / "kilocw_log.adi").string();
+    const std::string contest_out = (tmp_dir / "pota.adi").string();
+    const std::string date_out = (tmp_dir / "range.adi").string();
+
+    {
+        kilocw::adif::AdifLogger logger;
+        CHECK(logger.set_log_path(log_path), "Initialize atomic ADIF log");
+
+        kilocw::QsoRecord q1{};
+        q1.callsign = "W1AW";
+        q1.qso_date = "20261201";
+        q1.freq_mhz = "7.030";
+        q1.contest_id = "POTA";
+        CHECK(logger.log_qso(q1), "Log QSO 1 (POTA)");
+
+        kilocw::QsoRecord q2{};
+        q2.callsign = "K7RAT";
+        q2.qso_date = "20261205";
+        q2.freq_mhz = "14.035";
+        q2.contest_id = "CWT";
+        CHECK(logger.log_qso(q2), "Log QSO 2 (CWT)");
+
+        kilocw::QsoRecord q3{};
+        q3.callsign = "N0CALL";
+        q3.qso_date = "20261206";
+        q3.freq_mhz = "7.040";
+        q3.contest_id = "POTA";
+        CHECK(logger.log_qso(q3), "Log QSO 3 (POTA)");
+
+        CHECK(logger.export_adif_by_contest(contest_out, "POTA"), "Export filtered by POTA contest");
+        CHECK(logger.export_adif_by_date_range(date_out, "20261204", "20261206"), "Export filtered by date range");
+    }
+
+    auto read_all = [](const std::string& p) {
+        std::ifstream ifs(p);
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        return ss.str();
+    };
+
+    const auto pota_recs = kilocw::adif::AdifLogger::parse_adif_content(read_all(contest_out));
+    CHECK(pota_recs.size() == 2 && pota_recs[0].contest_id == "POTA" && pota_recs[1].contest_id == "POTA",
+          "Contest export must contain exactly the 2 POTA QSOs");
+
+    const auto date_recs = kilocw::adif::AdifLogger::parse_adif_content(read_all(date_out));
+    CHECK(date_recs.size() == 2 && date_recs[0].callsign == "K7RAT" && date_recs[1].callsign == "N0CALL",
+          "Date-range export must contain exactly QSOs within 20261204..20261206");
+
+    // Simulate corrupted/truncated primary ADIF log -> verify automatic .bak recovery
+    {
+        std::ofstream corrupt(log_path, std::ios::out | std::ios::trunc);
+        corrupt << "CORRUPT_NO_RECORDS";
+    }
+    {
+        kilocw::adif::AdifLogger recovered;
+        CHECK(recovered.set_log_path(log_path), "Reload after simulated corruption");
+        CHECK(recovered.count() >= 2, "Must recover valid QSOs automatically from .bak backup");
+    }
+
+    // 3. Espressif ESP32-S3 Keyer Registry match
+    kilocw::keyer::KeyerProfileRegistry reg;
+    auto esp = reg.match_usb_device(0x303A, 0x1001, "KiloCW Keyer Hub", "/dev/cu.usbmodem1101");
+    CHECK(esp.has_value() && esp->id == "kilocw_native" && esp->handshake_cmd == "\x01ID?\n",
+          "Registry must match Espressif ESP32-S3 KiloCW Keyer Hub with \\x01ID? handshake");
+
+    std::filesystem::remove_all(tmp_dir);
+}
+
 }  // namespace
 
 int main() {
@@ -477,6 +562,7 @@ int main() {
     test_c_abi_test_signal_pipeline();
     test_200hz_low_pitch_and_chat_adif_notes_and_registry();
     test_speaker_monitor_passthrough_and_tx_automute();
+    test_self_healing_dsp_and_adif_backup_and_filters();
 
     if (g_failures == 0) {
         std::cout << "[PASS] All KiloCW core tests passed!\n";

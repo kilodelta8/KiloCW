@@ -8,24 +8,27 @@ import Foundation
 
 enum AudioSourceClass: Int, Hashable {
     case unknown = 0
-    case builtInTrrs = 1      // Type A: Built-in 3.5mm TRRS Headset/Line-In or Built-in Mic
-    case usbRigAudio = 2      // Type B: Generic USB Audio / Rig Soundcard (Digirig, Signalink, etc.)
-    case kiloCwHardware = 3   // Type C: Proprietary KiloCW Hardware Keyer TRS-USB Interface
+    case builtInTrrs = 1      // Priority 4/5: Built-in 3.5mm TRRS Line-In or Internal Mic
+    case usbRigAudio = 2      // Priority 3: Generic USB Audio Device
+    case kiloCwHardware = 3   // Priority 1: Proprietary KiloCW USB Keyer Hub
+    case thirdPartyRadio = 4  // Priority 2: Supported 3rd-Party Keyer / Radio Interface (Digirig, Signalink, WinKeyer)
 
     var shortBadge: String {
         switch self {
-        case .builtInTrrs: return "TYPE A • 3.5mm TRRS"
-        case .usbRigAudio: return "TYPE B • USB AUDIO"
-        case .kiloCwHardware: return "TYPE C • KILOCW TRS"
+        case .kiloCwHardware: return "P1 • KILOCW HUB"
+        case .thirdPartyRadio: return "P2 • RIG INTERFACE"
+        case .usbRigAudio: return "P3 • USB AUDIO"
+        case .builtInTrrs: return "P4 • 3.5mm TRRS"
         case .unknown: return "AUDIO INPUT"
         }
     }
 
     var descriptionText: String {
         switch self {
-        case .builtInTrrs: return "Type A — Built-in 3.5mm TRRS Line-In / Microphone"
-        case .usbRigAudio: return "Type B — Generic USB Audio / Rig Soundcard"
-        case .kiloCwHardware: return "Type C — Proprietary KiloCW Hardware Keyer TRS-USB"
+        case .kiloCwHardware: return "Priority 1 — Proprietary KiloCW USB Keyer Hub (TRS-USB)"
+        case .thirdPartyRadio: return "Priority 2 — Supported 3rd-Party Radio / Keyer Interface (Digirig / Signalink / WinKeyer)"
+        case .usbRigAudio: return "Priority 3 — Generic USB Audio Device"
+        case .builtInTrrs: return "Priority 4/5 — Built-in 3.5mm External Line-In / Internal Microphone"
         case .unknown: return "Audio Input Device"
         }
     }
@@ -37,15 +40,25 @@ struct AudioInputDevice: Identifiable, Hashable {
     let name: String
     let sampleRate: Double
     let sourceClass: AudioSourceClass
-    let isExternalLineIn: Bool     // true for 3.5mm external mic / line-in jack
-    let isInternalLaptopMic: Bool  // true for Mac's built-in internal microphone (monitor defaults OFF)
+    let isExternalLineIn: Bool     // Priority 4: 3.5mm external mic / line-in jack
+    let isInternalLaptopMic: Bool  // Priority 5: Mac's built-in internal microphone (monitor defaults OFF)
 
     var id: AudioDeviceID { deviceID }
 
-    /// Concise badge differentiating 3.5mm external line-in vs internal laptop mic.
+    var priorityRank: Int {
+        switch sourceClass {
+        case .kiloCwHardware: return 1
+        case .thirdPartyRadio: return 2
+        case .usbRigAudio: return 3
+        case .builtInTrrs: return isExternalLineIn ? 4 : 5
+        case .unknown: return 6
+        }
+    }
+
+    /// Concise badge reflecting exact 5-tier audio routing priority.
     var activeBadgeLabel: String {
         if sourceClass == .builtInTrrs {
-            return isExternalLineIn ? "TYPE A • 3.5mm LINE-IN" : "TYPE A • BUILT-IN MIC"
+            return isExternalLineIn ? "P4 • 3.5mm LINE-IN" : "P5 • BUILT-IN MIC"
         }
         return sourceClass.shortBadge
     }
@@ -277,14 +290,18 @@ final class CoreAudioManager {
         return results
     }
 
-    /// Selects the highest-priority input device automatically:
-    ///   1. Type C: Proprietary KiloCW Hardware Keyer TRS-USB
-    ///   2. Type B: Generic USB Audio / Rig Soundcard
-    ///   3. Type A: Built-in 3.5mm External Line-In / TRRS Mic (when plugged in)
-    ///   4. Type A: System Default / Built-in Mac Microphone fallback (never empty)
+    /// Selects the highest-priority input device automatically using the strict 5-tier priority chain:
+    ///   1. Proprietary KiloCW USB Keyer Hub
+    ///   2. Supported 3rd-Party Keyer / Radio Interface (Digirig, Signalink, WinKeyer, Rig USB CODEC)
+    ///   3. Generic USB Audio Device
+    ///   4. 3.5mm External Line-In / TRRS Headset Jack
+    ///   5. Built-In Internal Microphone (final fallback)
     static func preferredFallbackDevice(from devices: [AudioInputDevice]) -> AudioInputDevice? {
         if let kc = devices.first(where: { $0.sourceClass == .kiloCwHardware }) {
             return kc
+        }
+        if let radio = devices.first(where: { $0.sourceClass == .thirdPartyRadio }) {
+            return radio
         }
         if let usb = devices.first(where: { $0.sourceClass == .usbRigAudio }) {
             return usb
@@ -306,19 +323,31 @@ final class CoreAudioManager {
         let lowerName = name.lowercased()
         let lowerUid = uid.lowercased()
 
+        // Priority 1: Proprietary KiloCW USB Keyer Hub
         if lowerName.contains("kilocw") || lowerUid.contains("kilocw") ||
+            lowerName.contains("kd8ufz") ||
             (lowerUid.contains("1209") && lowerUid.contains("4b43")) {
             return .kiloCwHardware
         }
 
-        if transport == kAudioDeviceTransportTypeUSB ||
-            lowerName.contains("usb") ||
-            lowerName.contains("digirig") ||
+        // Priority 2: Supported 3rd-Party Keyer / Radio Interfaces (Digirig, Signalink, WinKeyer, Rig CODECs)
+        if lowerName.contains("digirig") ||
             lowerName.contains("signalink") ||
-            lowerName.contains("codec") {
+            lowerName.contains("winkeyer") ||
+            lowerName.contains("usb pnp sound") ||
+            lowerName.contains("usb audio codec") ||
+            lowerName.contains("burr-brown") ||
+            lowerName.contains("ic-705") ||
+            lowerName.contains("ic-7300") {
+            return .thirdPartyRadio
+        }
+
+        // Priority 3: Generic USB Audio Device
+        if transport == kAudioDeviceTransportTypeUSB || lowerName.contains("usb") {
             return .usbRigAudio
         }
 
+        // Priority 4/5: Built-in 3.5mm TRRS Line-In or Internal Microphone
         if transport == kAudioDeviceTransportTypeBuiltIn {
             return .builtInTrrs
         }

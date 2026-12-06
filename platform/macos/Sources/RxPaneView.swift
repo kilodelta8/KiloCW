@@ -45,6 +45,11 @@ struct RxPaneView: View {
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundColor(Color(red: 0.25, green: 0.92, blue: 0.55))
                         .lineLimit(1)
+                } else if !vm.watchdogStatusToast.isEmpty {
+                    Text(vm.watchdogStatusToast)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.orange)
+                        .lineLimit(1)
                 }
 
                 Spacer()
@@ -154,6 +159,12 @@ struct RxPaneView: View {
             }
             .background(Color(red: 0.04, green: 0.055, blue: 0.08))
 
+            // Docked Inline Bottom TX Entry Bar (slides smoothly inside chat window on Ctrl+I / Cmd+I)
+            if vm.isTxPaneOpen {
+                InlineBottomTxBar(vm: vm)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             // Footer: Token capture + Keyer status + Ephemeral RAM note
             HStack(spacing: 8) {
                 Text("Double-click token → Callsign  •  Right-click → Callsign / RST / Notes")
@@ -179,6 +190,7 @@ struct RxPaneView: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        .animation(.easeOut(duration: 0.15), value: vm.isTxPaneOpen)
     }
 }
 

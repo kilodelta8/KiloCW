@@ -53,7 +53,8 @@ RealFFT::RealFFT(size_t fft_size) : n_(fft_size), log2_n_(0) {
 
 void RealFFT::compute_magnitude_db(const float* time_samples, float* out_db) {
     for (size_t i = 0; i < n_; ++i) {
-        work_[bit_rev_[i]] = std::complex<float>(time_samples[i] * window_[i], 0.0f);
+        const float s = std::isfinite(time_samples[i]) ? time_samples[i] : 0.0f;
+        work_[bit_rev_[i]] = std::complex<float>(s * window_[i], 0.0f);
     }
 
     for (size_t len = 2; len <= n_; len <<= 1) {

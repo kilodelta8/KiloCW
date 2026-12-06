@@ -4,10 +4,12 @@
 import AppKit
 import SwiftUI
 
-/// 3-Pane Focused Workspace:
-///   1. Top/Left: Slim Audio Bar + Interactive Metal Waterfall (200-1,200 Hz) + Chat-Room RX/TX Stream
-///   2. Adjacent Split (Cmd+I / Ctrl+I): TX Compose & FIFO Queue Pane (gated by USB Keyer presence)
-///   3. Dedicated 3rd Pane: Rapid QSO ADIF 3.1.4 Logger (auto-embeds chat transcript into <NOTES>)
+/// Focused Native Workspace:
+///   - Top: Slim Audio Bar + Priority Routing + Live Speaker Monitor + Log Collapse Toggle
+///   - Main Left: Metal Waterfall (200-1,200 Hz) + Docked Vertical Level Strip + Unified Chat-Room Stream
+///     (with smooth inline bottom SAIT TX bar toggled via Ctrl+I / Cmd+I — no 4th side window!)
+///   - Collapsible Right Pane (Window -> Toggle QSL Logger Cmd+L or top-bar icon):
+///     Rapid QSL / ADIF 3.1.4 Logger with Date/Contest grouping & filtered ADIF export.
 struct ContentView: View {
     @ObservedObject var vm: EngineViewModel
     @State private var keyMonitor: Any? = nil
@@ -30,30 +32,26 @@ struct ContentView: View {
                 .background(Color.orange.opacity(0.12))
             }
 
-            // Main 3-Pane Focused Workspace
             HStack(spacing: 8) {
+                // Main Waterfall + Chat-Room Stream (expands full-width when QSL Logger is hidden)
                 VStack(spacing: 8) {
                     WaterfallPanelView(vm: vm)
-                        .frame(minHeight: 165, idealHeight: 205, maxHeight: 250)
+                        .frame(minHeight: 165, idealHeight: 210, maxHeight: 260)
 
-                    HStack(spacing: 8) {
-                        RxPaneView(vm: vm)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        if vm.isTxPaneOpen {
-                            TxComposeView(vm: vm)
-                                .frame(minWidth: 300, idealWidth: 350, maxWidth: 430, maxHeight: .infinity)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.14), value: vm.isTxPaneOpen)
+                    RxPaneView(vm: vm)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                QsoLoggerView(vm: vm)
-                    .frame(width: 285)
+                // Collapsible QSL / ADIF 3.1.4 Logger Pane (Cmd+L or Hide/Show Log icon)
+                if vm.isQsoLoggerVisible {
+                    QsoLoggerView(vm: vm)
+                        .frame(width: 295)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
             .padding(8)
+            .animation(.easeOut(duration: 0.16), value: vm.isQsoLoggerVisible)
         }
         .background(Color(red: 0.035, green: 0.045, blue: 0.068))
         .preferredColorScheme(.dark)
@@ -84,7 +82,15 @@ struct ContentView: View {
                 return nil
             }
 
-            // Cmd+I or Ctrl+I : Toggle TX Compose split pane
+            // Cmd+L : Toggle QSL Logger Pane
+            if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "l" {
+                Task { @MainActor in
+                    vm.toggleQsoLogger()
+                }
+                return nil
+            }
+
+            // Cmd+I or Ctrl+I : Toggle inline bottom TX bar inside chat-room window
             if (flags == .command || flags == .control),
                event.charactersIgnoringModifiers?.lowercased() == "i" {
                 Task { @MainActor in
@@ -94,8 +100,8 @@ struct ContentView: View {
             }
 
             // Dual-Stage Esc (keyCode 53):
-            //   1st Esc when TX compose is open -> closes TX compose box (keeps active FIFO TX running)
-            //   2nd Esc (or Esc when compose is closed & TX active) -> immediately aborts TX & flushes keyer
+            //   1st Esc when bottom TX bar is open -> closes TX bar (active FIFO TX keeps sending)
+            //   2nd Esc (or Esc when TX bar is closed & TX active) -> immediately halts TX + sends 0x18 abort
             if event.keyCode == 53 && !vm.showSettingsSheet {
                 var handled = false
                 MainActor.assumeIsolated {

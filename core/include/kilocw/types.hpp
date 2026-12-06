@@ -10,7 +10,7 @@
 
 namespace kilocw {
 
-inline constexpr const char* kVersionString = "0.0.2-alpha";
+inline constexpr const char* kVersionString = "0.0.4-alpha";
 inline constexpr int kDefaultSampleRate = 48000;
 inline constexpr float kWaterfallMinHz = 200.0f;
 inline constexpr float kWaterfallMaxHz = 1200.0f;
@@ -34,9 +34,10 @@ enum class TxItemState : int {
 
 enum class AudioSourceType : int {
     Unknown = 0,
-    BuiltInTrrs = 1,     // Type A: Built-in 3.5mm TRRS Headset/Mic Jack
-    UsbAudio = 2,        // Type B: Generic USB Audio / Rig Soundcard (Digirig, Signalink, etc.)
-    KiloCwHardware = 3,  // Type C: Proprietary KiloCW Hardware Keyer TRS-USB Interface
+    BuiltInTrrs = 1,       // Type A: Built-in 3.5mm TRRS Headset/Mic Jack or Internal Mic
+    UsbAudio = 2,          // Type B: Generic USB Audio Device
+    KiloCwHardware = 3,    // Type C: Proprietary KiloCW USB Keyer Hub
+    ThirdPartyRadio = 4,   // Priority 2: Supported 3rd-Party Keyer / Radio Interface (Digirig, Signalink, WinKeyer)
 };
 
 enum class KeyerBackend : int {
@@ -107,16 +108,17 @@ struct ChatMessage {
 
 struct QsoRecord {
     std::string callsign;
-    std::string qso_date;  // YYYYMMDD (UTC)
-    std::string time_on;   // HHMMSS (UTC)
-    std::string time_off;  // HHMMSS (UTC)
-    std::string freq_mhz;  // e.g. "7.030"
-    std::string band;      // e.g. "40m"
-    std::string mode;      // "CW"
-    std::string rst_sent;  // "599"
-    std::string rst_rcvd;  // "599"
-    std::string comment;   // Operator Name / QTH / quick notes (<COMMENT>)
-    std::string notes;     // Auto-attached RX/TX chat transcript (<NOTES>)
+    std::string qso_date;    // YYYYMMDD (UTC)
+    std::string time_on;     // HHMMSS (UTC)
+    std::string time_off;    // HHMMSS (UTC)
+    std::string freq_mhz;    // e.g. "7.030"
+    std::string band;        // e.g. "40m"
+    std::string mode;        // "CW"
+    std::string rst_sent;    // "599"
+    std::string rst_rcvd;    // "599"
+    std::string contest_id;  // Optional ADIF <CONTEST_ID> (e.g. "POTA", "CWT", "FIELD-DAY")
+    std::string comment;     // Operator Name / QTH / quick notes (<COMMENT>)
+    std::string notes;       // Auto-attached RX/TX chat transcript (<NOTES>)
 };
 
 struct KeyerStatus {

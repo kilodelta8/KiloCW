@@ -1,0 +1,19 @@
+RefDes,PartNumber,Value_Spec,Qty,Package,Role,Notes
+U1,Seeed XIAO ESP32-S3,ESP32-S3 240MHz Dual-Core USB-C,1,Module (21x17.5mm),Main Keyer MCU,Runs kilocw_keyer.ino; custom USB CDC descriptors
+U2,TI PCM2902CDB (alt: CM108B),USB 1.1/2.0 Stereo Audio Codec,1,SSOP-28 / QFN-48,USB RX Audio Codec,Paired TRS-to-USB RX audio input for KiloCW DSP
+U3,Microchip USB2422 (alt: FE1.1s),2-Port USB 2.0 Hub Controller,1,QFN-24 / SSOP-28,Internal USB Hub,Merges U1 (ESP32-S3) and U2 (Audio Codec) onto 1 USB-C cable
+U4,4N35 (alt: Lite-On LTV-817),Phototransistor Optocoupler (5kV iso),1,DIP-6 / DIP-4,Galvanic Keying Isolator,Active-low straight-key switch for HB-1B Mk3 Tip-to-Sleeve
+T1,Bourns LM-NP-1001-B1L,600Ω : 600Ω 1:1 Audio Isolation Transformer,1,SMD / Through-Hole,Galvanic Audio Isolator,Eliminates USB-to-radio ground loops and switching hash
+R1,Generic Metal Film,330 Ω 1/4W 1%,1,0805 / Axial,Optocoupler LED Resistor,Limits U4 LED current to ~6 mA from 3.3V ESP32 GPIO
+R2,Generic Metal Film,10 kΩ 1/4W 1%,1,0805 / Axial,20 dB Attenuator Series,Speaker-to-line pad series element (HB-1B PHONE -> T1)
+R3,Generic Metal Film,1 kΩ 1/4W 1%,1,0805 / Axial,20 dB Attenuator Shunt,Speaker-to-line pad shunt element (-20.8 dB net attenuation)
+R4,Generic Metal Film,10 kΩ 1/4W 1%,1,0805 / Axial,GPIO Pulldown,Ensures U4 stays safely key-UP during ESP32-S3 boot/reset
+C1,MLCC NP0/C0G,10 nF (0.01 µF) 50V,1,0805 / Radial,RF Bypass Cap (Key Jack),Prevents HF RF rectification across HB-1B KEY Tip/Sleeve
+C2,Electrolytic / Film,10 µF 16V,1,0805 / Radial,DC Blocking Cap,AC-couples T1 secondary into PCM2902C/CM108B audio input
+D1,1N4148,Fast Switching Diode,1,SOD-123 / DO-35,Reverse Voltage Clamp,Protects U4 output transistor against reverse key-jack polarity
+FB1,Murata BLM18PG121SN1,120 Ω @ 100 MHz Ferrite Bead,2,0805,HF RF Chokes,Series RF suppression on KEY Tip and RX Audio Tip
+J1,USB-C 16-Pin Receptacle,USB 2.0 Type-C Female,1,SMD,Host Computer Port,Single-cable connection to Mac or Linux host running KiloCW
+J2,CUI SJ1-3523N,3.5 mm TRS Female Jack,1,Through-Hole,Transceiver KEY Out,Tip=Collector Sleeve=Emitter Ring=NC (HB-1B straight-key)
+J3,CUI SJ1-3523N,3.5 mm TRS Female Jack,1,Through-Hole,Transceiver RX Audio In,Accepts 3.5mm male-to-male TRS cable from HB-1B PHONE jack
+LED1,Generic Green 0603/3mm,Status / Keying Indicator LED,1,0603 / T-1,Key-Down Indicator,Optional visual indicator driven in parallel with R1/U4
+ENC1,Hammond 1551G (or 3D Printed),Compact Shielded Enclosure,1,50x35x20 mm,Field Housing,Portable shack / POTA / SOTA rugged enclosure

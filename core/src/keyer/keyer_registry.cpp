@@ -27,17 +27,17 @@ bool contains_ci(const std::string& haystack, const std::string& needle) {
 }  // namespace
 
 KeyerProfileRegistry::KeyerProfileRegistry() {
-    // 1. Proprietary KiloCW Hardware Keyer (Native USB Keyer + 3.5mm TRS-to-USB Audio Hub)
+    // 1. Proprietary KiloCW Hardware Keyer Hub (Seeed XIAO ESP32-S3 + 3.5mm TRS-to-USB Audio Hub)
     profiles_.push_back(KeyerProfile{
         "kilocw_native",
-        "KiloCW Keyer (Native TRS-USB)",
+        "KiloCW Keyer Hub (ESP32-S3 TRS-USB)",
         KeyerProtocol::KiloCwNative,
         115200,
         1,
         kKiloCwVid,
         kKiloCwPid,
         "kilocw",
-        "ID?\n",
+        "\x01ID?\n",
         "KILOCW",
         false,
         false,
@@ -132,9 +132,11 @@ std::optional<KeyerProfile> KeyerProfileRegistry::match_usb_device(
     uint16_t pid,
     const std::string& product_name,
     const std::string& port_path) const {
-    // Priority 1: Proprietary KiloCW Hardware Keyer by exact VID/PID or product/port banner
+    // Priority 1: Proprietary KiloCW Keyer Hub by exact VID/PID, Espressif ESP32-S3 VID, or descriptor banner
     if ((vid == kKiloCwVid && pid == kKiloCwPid) ||
+        vid == kEspressifVid ||
         contains_ci(product_name, "kilocw") ||
+        contains_ci(product_name, "kd8ufz") ||
         contains_ci(port_path, "kilocw")) {
         return find_by_id("kilocw_native");
     }

@@ -510,6 +510,7 @@ bool kilocw_log_qso(KiloCWEngineHandle* handle, const KiloCWQsoRecord* record) {
     rec.mode = safe_str(record->mode);
     rec.rst_sent = safe_str(record->rst_sent);
     rec.rst_rcvd = safe_str(record->rst_rcvd);
+    rec.contest_id = safe_str(record->contest_id);
     rec.comment = safe_str(record->comment);
     rec.notes = safe_str(record->notes);
     return handle->engine->log_qso(rec);
@@ -520,6 +521,51 @@ bool kilocw_export_adif(const KiloCWEngineHandle* handle, const char* dest_path)
         return false;
     }
     return handle->engine->export_adif(dest_path);
+}
+
+bool kilocw_export_adif_by_contest(const KiloCWEngineHandle* handle,
+                                   const char* dest_path,
+                                   const char* contest_id) {
+    if (!handle || !handle->engine || !dest_path) {
+        return false;
+    }
+    return handle->engine->export_adif_by_contest(dest_path, safe_str(contest_id));
+}
+
+bool kilocw_export_adif_by_date_range(const KiloCWEngineHandle* handle,
+                                      const char* dest_path,
+                                      const char* start_date_yyyymmdd,
+                                      const char* end_date_yyyymmdd) {
+    if (!handle || !handle->engine || !dest_path) {
+        return false;
+    }
+    return handle->engine->export_adif_by_date_range(dest_path,
+                                                     safe_str(start_date_yyyymmdd),
+                                                     safe_str(end_date_yyyymmdd));
+}
+
+bool kilocw_check_audio_stall(const KiloCWEngineHandle* handle, int64_t timeout_ms) {
+    return (handle && handle->engine) ? handle->engine->check_audio_stall_ms(timeout_ms) : false;
+}
+
+void kilocw_mark_audio_stream_started(KiloCWEngineHandle* handle) {
+    if (handle && handle->engine) {
+        handle->engine->mark_audio_stream_started();
+    }
+}
+
+void kilocw_record_audio_recovery(KiloCWEngineHandle* handle) {
+    if (handle && handle->engine) {
+        handle->engine->record_audio_watchdog_recovery();
+    }
+}
+
+uint64_t kilocw_get_watchdog_recoveries(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->watchdog_recovery_count() : 0;
+}
+
+bool kilocw_serial_health_check(KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->check_serial_keyer_health() : false;
 }
 
 size_t kilocw_get_qso_count(const KiloCWEngineHandle* handle) {
@@ -545,6 +591,7 @@ size_t kilocw_get_recent_qsos(const KiloCWEngineHandle* handle,
         copy_str(src.mode, out_records[i].mode, sizeof(out_records[i].mode));
         copy_str(src.rst_sent, out_records[i].rst_sent, sizeof(out_records[i].rst_sent));
         copy_str(src.rst_rcvd, out_records[i].rst_rcvd, sizeof(out_records[i].rst_rcvd));
+        copy_str(src.contest_id, out_records[i].contest_id, sizeof(out_records[i].contest_id));
         copy_str(src.comment, out_records[i].comment, sizeof(out_records[i].comment));
         copy_str(src.notes, out_records[i].notes, sizeof(out_records[i].notes));
     }

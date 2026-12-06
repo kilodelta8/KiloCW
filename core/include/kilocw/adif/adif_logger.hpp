@@ -27,6 +27,15 @@ public:
     // Export all logged QSOs to a standalone ADIF 3.1.4 file at `dest_path`.
     bool export_adif(const std::string& dest_path) const;
 
+    // Export only QSOs matching `contest_id` (case-insensitive) to `dest_path`.
+    bool export_adif_by_contest(const std::string& dest_path,
+                                const std::string& contest_id) const;
+
+    // Export only QSOs with QSO_DATE within [start_date_yyyymmdd, end_date_yyyymmdd] (inclusive).
+    bool export_adif_by_date_range(const std::string& dest_path,
+                                   const std::string& start_date_yyyymmdd,
+                                   const std::string& end_date_yyyymmdd) const;
+
     // Read-only view of logged QSOs (chronological order).
     const std::vector<QsoRecord>& records() const noexcept { return records_; }
     size_t count() const noexcept { return records_.size(); }
@@ -44,6 +53,9 @@ public:
     static std::string current_utc_time();  // HHMMSS
 
 private:
+    bool write_atomic(const std::string& dest_path,
+                      const std::vector<QsoRecord>& recs,
+                      bool maintain_backup) const;
     bool ensure_file_with_header() const;
 
     std::string log_path_;
