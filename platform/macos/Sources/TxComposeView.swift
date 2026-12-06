@@ -1,32 +1,49 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 John Durham (KD8UFZ)
+//---------------------------------------------
+// @file: platform/macos/Sources/TxComposeView.swift
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-06
+// @description: Inline docked bottom CW transmit compose bar supporting Enter-queued FIFO keying, SAIT live character keying, Keyer Presence Gate lockout, and dual-stage Esc abort.
+// @license: SPDX-License-Identifier: GPL-3.0-or-later
+//---------------------------------------------
 
 import SwiftUI
 
-/// Long horizontal rectangular TX bar docked directly at the bottom of the chat-room window.
-/// Toggled via Ctrl+I / Cmd+I (never opens a 4th side window).
-/// Features:
-///   - SAIT ("Send As I Text") toggle: checked = live character-by-character keying,
-///     unchecked (default) = Enter-buffered sequential FIFO queue
-///   - Keyer Presence Gate: locked when no supported USB keyer is detected
-///   - Dual-stage Esc: 1st Esc hides bar while queued TX drains; 2nd Esc halts TX + sends 0x18 abort
+/// @brief Long horizontal rectangular TX bar docked directly at the bottom of the chat-room window.
+///        Toggled via `Ctrl+I` / `Cmd+I` (never opens a 4th side window).
+///        - SAIT ("Send As I Text") toggle: checked = live character-by-character keying,
+///          unchecked (default) = Enter-buffered sequential FIFO queue.
+///        - Keyer Presence Gate: locked when no supported USB keyer is detected (unless simulated/disabled).
+///        - Dual-stage Esc: 1st Esc hides bar while queued TX drains; 2nd Esc halts TX + sends `0x18` abort.
 struct InlineBottomTxBar: View {
+    // MARK: - Observed ViewModel & Local Input State
+
+    /// @brief Shared reactive ViewModel managing TX FIFO queue, keyer presence gate, and keying telemetry.
     @ObservedObject var vm: EngineViewModel
+    /// @brief Local uppercase draft buffer bound to the horizontal TX entry field.
     @State private var draftText: String = ""
+    /// @brief Tracks previously transmitted string length in SAIT mode so only newly typed characters are sent.
     @State private var lastLiveLength: Int = 0
+    /// @brief SwiftUI focus binding automatically focused on open, submit, SAIT toggle, or hardware unlock.
     @FocusState private var composeFocused: Bool
 
+    // MARK: - Derived Queue Telemetry
+
+    /// @brief Count of buffered FIFO lines waiting behind the currently transmitting line (`state == 0`).
     private var queuedPendingCount: Int {
         vm.txQueueItems.filter { $0.state == 0 }.count
     }
 
+    /// @brief Currently keying FIFO item (`state == 1`), or `nil` when transmitter is idle.
     private var activeSendingItem: TxQueueItemModel? {
         vm.txQueueItems.first(where: { $0.state == 1 })
     }
 
+    // MARK: - View Body
+
+    /// @brief Renders optional presence-gate lockout banner, live per-character FIFO progress strip, and main TX input bar.
     var body: some View {
         VStack(spacing: 5) {
-            // Keyer Presence Gate lockout pill when no supported USB keyer is detected
+            // Section 1: Keyer Presence Gate lockout pill when no supported USB keyer is detected.
             if !vm.isTextTxUnlocked {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield.fill")
@@ -36,6 +53,7 @@ struct InlineBottomTxBar: View {
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                         .foregroundColor(Color(red: 1.0, green: 0.80, blue: 0.35))
                     Spacer()
+                    // One-click offline hardware simulator button for testing without physical USB hardware.
                     Button("Simulate KiloCW Keyer") {
                         vm.setSimulatedKiloCwKeyer(true)
                     }
@@ -57,7 +75,7 @@ struct InlineBottomTxBar: View {
                 .cornerRadius(4)
             }
 
-            // Optional compact live FIFO progress banner while sending or stacking Enter lines
+            // Section 2: Compact live FIFO progress banner splitting sent characters (green) vs remaining characters (white).
             if let sending = activeSendingItem {
                 HStack(spacing: 8) {
                     Text("[SENDING]")
@@ -80,6 +98,7 @@ struct InlineBottomTxBar: View {
 
                     Spacer(minLength: 4)
 
+                    // Stacked queue badge when multiple lines are buffered behind the active transmission.
                     if queuedPendingCount > 0 {
                         Text("+\(queuedPendingCount) QUEUED")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -96,9 +115,9 @@ struct InlineBottomTxBar: View {
                 .cornerRadius(4)
             }
 
-            // Main Horizontal Rectangular TX Input Bar
+            // Section 3: Main Horizontal Rectangular TX Input Bar (LED, SAIT toggle, TextField, WPM sync, Send/Abort, Close).
             HStack(spacing: 8) {
-                // TX LED + Label
+                // Live TX key-down / active / ready LED indicator.
                 HStack(spacing: 5) {
                     Circle()
                         .fill(vm.isTxKeyDown ? Color.red : (vm.isTxTransmitting ? Color.orange : Color(red: 1.0, green: 0.72, blue: 0.14)))
@@ -108,7 +127,7 @@ struct InlineBottomTxBar: View {
                         .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
                 }
 
-                // SAIT ("Send As I Text") Checkbox Toggle
+                // SAIT ("Send As I Text") Checkbox Toggle — resets draft state on mode switch to avoid double-sending.
                 Button(action: {
                     vm.setSaitEnabled(!vm.saitEnabled)
                     draftText = ""
@@ -138,7 +157,7 @@ struct InlineBottomTxBar: View {
                 .disabled(!vm.isTextTxUnlocked)
                 .help("SAIT (Send As I Text): Checked transmits each character immediately as typed; Unchecked buffers until Enter (FIFO queue).")
 
-                // Long Horizontal Rectangular Text Entry Field
+                // Long Horizontal Rectangular Text Entry Field (auto-uppercases CW characters; dispatches per-char in SAIT or per-line on Enter).
                 TextField(
                     vm.isTextTxUnlocked
                         ? (vm.saitEnabled
@@ -162,6 +181,7 @@ struct InlineBottomTxBar: View {
                 .cornerRadius(5)
                 .disabled(!vm.isTextTxUnlocked)
                 .focused($composeFocused)
+                // Enter submission: sends word-space & clears line in SAIT mode, or enqueues full line to FIFO queue.
                 .onSubmit {
                     guard vm.isTextTxUnlocked else { return }
                     if vm.saitEnabled {
@@ -177,6 +197,7 @@ struct InlineBottomTxBar: View {
                     }
                     composeFocused = true
                 }
+                // Live text observer: enforces uppercase Morse notation and streams newly typed delta chars in SAIT mode.
                 .onChange(of: draftText) { newValue in
                     guard vm.isTextTxUnlocked else {
                         if !newValue.isEmpty { draftText = "" }
@@ -197,7 +218,7 @@ struct InlineBottomTxBar: View {
                     }
                 }
 
-                // Compact TX WPM / Sync RX Pill
+                // Compact TX WPM / Sync-to-RX Toggle Pill.
                 Button(action: { vm.setTxSyncToRx(!vm.txSyncToRx) }) {
                     HStack(spacing: 3) {
                         Image(systemName: vm.txSyncToRx ? "link" : "speedometer")
@@ -214,7 +235,7 @@ struct InlineBottomTxBar: View {
                 .buttonStyle(.plain)
                 .help(vm.txSyncToRx ? "TX speed synced to RX WPM (click to unlock)" : "Manual TX WPM (click to sync to RX)")
 
-                // Send / Abort action button
+                // Context-sensitive action button: red ABORT while transmitting, or amber Send in Enter-buffered mode.
                 if vm.isTxTransmitting {
                     Button(action: { vm.abortTx() }) {
                         Text("ABORT")
@@ -249,7 +270,7 @@ struct InlineBottomTxBar: View {
                     .disabled(!vm.isTextTxUnlocked)
                 }
 
-                // Close bar button (1st Esc)
+                // Close bar button invoking Stage-1 Esc (hides bar while active FIFO transmission continues).
                 Button(action: { _ = vm.handleEscapeKey() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
@@ -269,6 +290,7 @@ struct InlineBottomTxBar: View {
                 .foregroundColor(vm.isTxTransmitting ? Color.red.opacity(0.7) : Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.5)),
             alignment: .top
         )
+        // Auto-focus keyboard flow whenever the bar opens, receives a Cmd+I focus trigger, or unlocks via USB keyer connect.
         .onAppear {
             if vm.isTextTxUnlocked {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {

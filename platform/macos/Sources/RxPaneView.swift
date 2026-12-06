@@ -1,21 +1,32 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 John Durham (KD8UFZ)
+//---------------------------------------------
+// @file: platform/macos/Sources/RxPaneView.swift
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-06
+// @description: Unified RAM-only two-color RX/TX QSO chat stream view with interactive token capture chips, custom flow layout, PDF export, and docked inline TX bar host.
+// @license: SPDX-License-Identifier: GPL-3.0-or-later
+//---------------------------------------------
 
 import AppKit
 import SwiftUI
 
-/// Unified, Ephemeral Chat-Room Style RX/TX QSO Transcript Window.
-/// - Incoming RX lines render live in Color A (phosphor cyan/green) with [HH:MMZ RX]
-/// - Outgoing TX lines render live in Color B (warm amber) with [HH:MMZ TX]
-/// - Double-click / right-click token capture sends callsigns/RST/notes to the QSO Logger
-/// - One-click Export PDF saves a color-coded session transcript via native CoreGraphics PDF
-/// - Strictly RAM-only (wiped on exit; active QSO lines embed into ADIF 3.1.4 <NOTES>)
+/// @brief Unified, ephemeral chat-room style RX/TX QSO transcript window.
+///        - Incoming RX lines render live in Color A (phosphor cyan/green) with `[HH:MMZ RX]`.
+///        - Outgoing TX lines render live in Color B (warm amber) with `[HH:MMZ TX]`.
+///        - Double-click / right-click token capture sends callsigns, RST, or notes directly to `QsoLoggerView`.
+///        - One-click Export PDF writes a color-coded session transcript via `PdfTranscriptExporter`.
+///        - Strictly RAM-only (wiped on exit; committed QSOs embed active lines into ADIF 3.1.4 `<NOTES>`).
 struct RxPaneView: View {
+    // MARK: - Observed State
+
+    /// @brief Shared reactive ViewModel providing live WPM/SNR telemetry, chat messages, squelch, and TX pane visibility.
     @ObservedObject var vm: EngineViewModel
 
+    // MARK: - View Body
+
+    /// @brief Renders the telemetry header, scrollable two-color chat transcript, optional docked `InlineBottomTxBar`, and footer hints.
     var body: some View {
         VStack(spacing: 0) {
-            // Chat Stream Header Bar
+            // Section 1: Chat Stream Header Bar (status LED, WPM badge, SNR readout, toasts, squelch, auto-scroll, PDF/Clear).
             HStack(spacing: 8) {
                 HStack(spacing: 5) {
                     Circle()
@@ -26,7 +37,7 @@ struct RxPaneView: View {
                         .foregroundColor(.white)
                 }
 
-                // Live WPM Readout Badge
+                // Live WPM Readout Badge (green when decoder is locked onto a CW carrier, amber when searching).
                 Text("\(Int(vm.estimatedWpm.rounded())) WPM")
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     .foregroundColor(.black)
@@ -35,11 +46,12 @@ struct RxPaneView: View {
                     .background(vm.isSignalLocked ? Color(red: 0.22, green: 0.85, blue: 0.45) : Color(red: 1.0, green: 0.72, blue: 0.14))
                     .cornerRadius(4)
 
-                // SNR Readout
+                // SNR Readout illuminated cyan when signal exceeds adaptive squelch threshold.
                 Text(String(format: "SNR %+.0f dB", vm.snrDb))
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundColor(vm.snrDb >= vm.squelchDb ? Color.cyan : Color(white: 0.5))
 
+                // Ephemeral status toast prioritizing PDF export feedback over self-healing watchdog alerts.
                 if !vm.chatExportToast.isEmpty {
                     Text(vm.chatExportToast)
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -54,7 +66,7 @@ struct RxPaneView: View {
 
                 Spacer()
 
-                // Compact Squelch Adjustment
+                // Compact adaptive noise-floor squelch slider (6–24 dB).
                 HStack(spacing: 4) {
                     Text("SQL")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -71,7 +83,7 @@ struct RxPaneView: View {
                 }
                 .help("Adaptive noise-floor squelch threshold (dB)")
 
-                // Auto-Scroll Lock Toggle
+                // Auto-Scroll Lock Toggle pausing bottom-pinning while operator inspects earlier copy.
                 Button(action: { vm.autoScrollChat.toggle() }) {
                     Image(systemName: vm.autoScrollChat ? "arrow.down.to.line" : "pause.fill")
                         .font(.system(size: 10, weight: .semibold))
@@ -83,7 +95,7 @@ struct RxPaneView: View {
                 .buttonStyle(.plain)
                 .help(vm.autoScrollChat ? "Auto-scroll locked to bottom (click to pause)" : "Auto-scroll paused")
 
-                // One-Click Export PDF Button
+                // One-Click Export PDF Button invoking CoreGraphics transcript renderer.
                 Button(action: { vm.exportChatPdf() }) {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.richtext")
@@ -104,7 +116,7 @@ struct RxPaneView: View {
                 .buttonStyle(.plain)
                 .help("Export current session's color-coded RX/TX chat transcript to PDF")
 
-                // One-Click Clear
+                // One-Click Clear wiping RAM-only session transcript immediately.
                 Button(action: { vm.clearChat() }) {
                     Text("Clear")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -122,10 +134,11 @@ struct RxPaneView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // Chronological Two-Color Chat-Room Transcript
+            // Section 2: Chronological Two-Color Chat-Room Transcript with auto-scroll bottom sentinel.
             ScrollViewReader { proxy in
                 ScrollView {
                     if vm.chatMessages.isEmpty {
+                        // Empty-state prompt guiding operator to click waterfall, toggle test tone, or press Cmd+I.
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Waiting for CW signal at \(Int(vm.lockFreqHz.rounded())) Hz…")
                                 .font(.system(size: 14, weight: .medium, design: .monospaced))
@@ -149,6 +162,7 @@ struct RxPaneView: View {
                         .padding(10)
                     }
                 }
+                // Scroll smoothly to bottom anchor on every new decoded token or TX turn while auto-scroll is active.
                 .onChange(of: vm.chatMessages) { _ in
                     if vm.autoScrollChat {
                         withAnimation(.easeOut(duration: 0.08)) {
@@ -159,13 +173,13 @@ struct RxPaneView: View {
             }
             .background(Color(red: 0.04, green: 0.055, blue: 0.08))
 
-            // Docked Inline Bottom TX Entry Bar (slides smoothly inside chat window on Ctrl+I / Cmd+I)
+            // Section 3: Docked Inline Bottom TX Entry Bar (slides smoothly inside chat window on Ctrl+I / Cmd+I).
             if vm.isTxPaneOpen {
                 InlineBottomTxBar(vm: vm)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            // Footer: Token capture + Keyer status + Ephemeral RAM note
+            // Section 4: Footer Strip showing token capture instructions and Keyer/RAM privacy status.
             HStack(spacing: 8) {
                 Text("Double-click token → Callsign  •  Right-click → Callsign / RST / Notes")
                     .font(.system(size: 9.5, design: .monospaced))
@@ -194,30 +208,43 @@ struct RxPaneView: View {
     }
 }
 
+/// @brief Styled chronological message card rendering either a selectable TX turn (amber) or tokenized RX turn (emerald/cyan).
 private struct ChatBubbleRowView: View {
+    // MARK: - Message Inputs
+
+    /// @brief Chat turn payload (direction, timestamp, text).
     let msg: ChatMessageModel
+    /// @brief Shared ViewModel passed down to `RxTokenChip` for click-to-log capture.
     @ObservedObject var vm: EngineViewModel
 
-    // Color A (RX): Crisp phosphor emerald/cyan; Color B (TX): Warm phosphor amber/cream
+    // MARK: - Direction-Based Color Palette
+
+    /// @brief Badge pill background color: warm amber for TX, phosphor emerald/cyan for RX.
     private var badgeColor: Color {
         msg.isTx ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(red: 0.18, green: 0.88, blue: 0.72)
     }
 
+    /// @brief Tinted card fill matching turn direction.
     private var bubbleBg: Color {
         msg.isTx ? Color(red: 0.16, green: 0.115, blue: 0.045) : Color(red: 0.045, green: 0.12, blue: 0.125)
     }
 
+    /// @brief Subtle 1 pt card stroke matching turn direction.
     private var bubbleBorder: Color {
         msg.isTx ? Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.35) : Color(red: 0.18, green: 0.88, blue: 0.72).opacity(0.28)
     }
 
+    /// @brief Whitespace-delimited CW word tokens extracted from RX turns for individual click/context-menu interaction.
     private var tokens: [String] {
         msg.text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     }
 
+    // MARK: - View Body
+
+    /// @brief Renders the UTC direction prefix pill alongside either selectable TX prose or a wrapping `TokenFlowLayout` of RX chips.
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            // Timestamp & Direction Prefix: [17:24Z RX] or [17:25Z TX]
+            // Timestamp & Direction Prefix: [17:24Z RX] or [17:25Z TX].
             Text("[\(msg.utcTime) \(msg.isTx ? "TX" : "RX")]")
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                 .foregroundColor(msg.isTx ? .black : Color(red: 0.02, green: 0.12, blue: 0.10))
@@ -227,7 +254,7 @@ private struct ChatBubbleRowView: View {
                 .cornerRadius(4)
                 .fixedSize()
 
-            // Live monospace token stream
+            // Live monospace token stream: selectable amber text for TX; interactive token chips for RX.
             if msg.isTx {
                 Text(msg.text)
                     .font(.system(size: 15, weight: .semibold, design: .monospaced))
@@ -254,17 +281,28 @@ private struct ChatBubbleRowView: View {
     }
 }
 
+/// @brief Interactive decoded CW word chip supporting callsign heuristic highlighting, double-click callsign capture,
+///        and right-click context menu routing to Callsign, RST Rcvd, Notes, or macOS clipboard.
 private struct RxTokenChip: View {
+    // MARK: - Token State
+
+    /// @brief Single whitespace-separated decoded CW word.
     let token: String
+    /// @brief Shared ViewModel receiving captured Callsign, RST, or Notes values.
     @ObservedObject var vm: EngineViewModel
+    /// @brief Tracks pointer hover to apply a translucent cyan highlight pill.
     @State private var hovering = false
 
+    /// @brief Lightweight amateur callsign heuristic (length 3–10, >=2 letters, >=1 digit) for visual emphasis.
     private var looksLikeCallsign: Bool {
         let letters = token.filter(\.isLetter).count
         let digits = token.filter(\.isNumber).count
         return token.count >= 3 && token.count <= 10 && letters >= 2 && digits >= 1
     }
 
+    // MARK: - View Body
+
+    /// @brief Renders the monospace word chip with hover feedback, double-click capture, and context menu actions.
     var body: some View {
         Text(token)
             .font(.system(size: 15.5, weight: looksLikeCallsign ? .bold : .medium, design: .monospaced))
@@ -296,11 +334,18 @@ private struct RxTokenChip: View {
     }
 }
 
-/// Lightweight wrapping flow layout for interactive monospace CW tokens (macOS 13+).
+/// @brief Lightweight wrapping horizontal flow layout (`SwiftUI.Layout`, macOS 13+) for interactive monospace CW tokens.
 private struct TokenFlowLayout: Layout {
+    /// @brief Horizontal spacing between adjacent tokens on the same line (pt).
     var spacing: CGFloat = 6
+    /// @brief Vertical spacing between wrapped token rows (pt).
     var rowSpacing: CGFloat = 4
 
+    /// @brief Computes total wrapped bounding size needed to lay out all token subviews within the proposed width.
+    /// @param proposal Parent width/height proposal (defaults to 600 pt when unspecified).
+    /// @param subviews Collection of `RxTokenChip` subviews to measure.
+    /// @param cache Unused layout cache parameter.
+    /// @return Total `(width, height)` required to fit all wrapped rows.
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxW = proposal.width ?? 600
         var x: CGFloat = 0
@@ -309,6 +354,7 @@ private struct TokenFlowLayout: Layout {
 
         for view in subviews {
             let sz = view.sizeThatFits(.unspecified)
+            // Wrap onto a new row whenever the next chip would exceed maxW (unless it's first on the line).
             if x + sz.width > maxW && x > 0 {
                 x = 0
                 y += rowH + rowSpacing
@@ -320,6 +366,11 @@ private struct TokenFlowLayout: Layout {
         return CGSize(width: maxW, height: y + rowH)
     }
 
+    /// @brief Places each measured token subview left-to-right, wrapping to new lines within `bounds`.
+    /// @param bounds Target bounding rectangle assigned by the parent container.
+    /// @param proposal Proposed view size from the layout engine.
+    /// @param subviews Collection of `RxTokenChip` subviews to position.
+    /// @param cache Unused layout cache parameter.
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
         var y = bounds.minY
@@ -327,6 +378,7 @@ private struct TokenFlowLayout: Layout {
 
         for view in subviews {
             let sz = view.sizeThatFits(.unspecified)
+            // Start a fresh line at bounds.minX when the next chip overflows bounds.maxX.
             if x + sz.width > bounds.maxX && x > bounds.minX {
                 x = bounds.minX
                 y += rowH + rowSpacing

@@ -1,16 +1,30 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 John Durham (KD8UFZ)
+//---------------------------------------------
+// @file: platform/macos/Sources/AudioBarView.swift
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-06
+// @description: Top control toolbar hosting CoreAudio device routing, live speaker monitor pass-through, peak/RMS level meter, offline test tone, sidetone pitch snap, hardware keyer registry popover, and workspace pane toggles.
+// @license: SPDX-License-Identifier: GPL-3.0-or-later
+//---------------------------------------------
 
 import SwiftUI
 
-/// Slim top audio, smart source classification (Type A/B/C), 200-750 Hz sidetone snap,
-/// keyer hardware status badge, and Settings trigger bar.
+/// @brief Slim top audio control bar displaying live RX/TX LED, smart source classification badge,
+///        CoreAudio device selector, speaker monitor pass-through, RMS/Peak meter, offline test signal,
+///        200–750 Hz sidetone pitch snap, keyer registry popover, and TX/QSL/Settings triggers.
 struct AudioBarView: View {
+    // MARK: - ViewModel & Popover State
+
+    /// @brief Shared reactive ViewModel supplying live audio telemetry, device lists, and keyer state.
     @ObservedObject var vm: EngineViewModel
+    /// @brief Controls presentation of the hardware keyer registry & serial port popover.
     @State private var showKeyerPopover = false
 
+    /// @brief Standard CW sidetone pitch presets (Hz) exposed in the one-click pitch snap picker.
     private let sidetonePresets: [Float] = [200, 300, 400, 500, 600, 650, 700, 750]
 
+    // MARK: - Derived Styling Helpers
+
+    /// @brief Accent color representing the active 5-tier CoreAudio input classification (`AudioSourceClass`).
     private var sourceBadgeColor: Color {
         switch vm.activeAudioSourceClass {
         case .kiloCwHardware: return Color(red: 0.22, green: 0.90, blue: 0.55)
@@ -21,9 +35,12 @@ struct AudioBarView: View {
         }
     }
 
+    // MARK: - View Body
+
+    /// @brief Horizontal toolbar layout partitioned into audio routing, metering/diagnostics, pitch snap, and TX/hardware controls.
     var body: some View {
         HStack(spacing: 8) {
-            // Brand mark + live RX/TX LED
+            // Section 1: Brand mark + live RX/TX key-down status LED (red=TX, green=RX, amber=idle).
             HStack(spacing: 5) {
                 Circle()
                     .fill(vm.isTxKeyDown ? Color.red : (vm.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14)))
@@ -35,7 +52,7 @@ struct AudioBarView: View {
 
             Divider().frame(height: 18)
 
-            // Native CoreAudio input device dropdown + Smart Source Type A/B/C badge
+            // Section 2: Native CoreAudio input device dropdown + 5-tier smart source priority badge.
             Picker("", selection: Binding(
                 get: { vm.selectedDeviceID },
                 set: { vm.selectAudioDevice($0) }
@@ -65,7 +82,7 @@ struct AudioBarView: View {
                 .cornerRadius(4)
                 .help(vm.activeAudioSourceClass.descriptionText)
 
-            // Start / Stop audio capture
+            // Section 3: Start / Stop live CoreAudio RX input capture toggle.
             Button(action: { vm.toggleAudioInput() }) {
                 HStack(spacing: 4) {
                     Image(systemName: vm.isAudioRunning ? "stop.fill" : "waveform")
@@ -81,7 +98,7 @@ struct AudioBarView: View {
             }
             .buttonStyle(.plain)
 
-            // Live Speaker Monitor Pass-Through Toggle (ON/OFF/TX MUTE) + Volume Slider
+            // Section 4: Live Speaker Monitor Pass-Through Toggle (ON / OFF / TX MUTE) + Output Gain Slider.
             HStack(spacing: 5) {
                 Button(action: { vm.toggleSpeakerMonitor() }) {
                     HStack(spacing: 3) {
@@ -120,11 +137,11 @@ struct AudioBarView: View {
                 .help("Speaker Monitor pass-through volume (\(Int(vm.speakerMonitorVolume * 100))%)")
             }
 
-            // Peak / RMS Level Meter + CLIP LED
+            // Section 5: Horizontal RMS + Peak-Hold Level Meter & 0 dBFS CLIP LED.
             AudioLevelMeterView(rmsDb: vm.rmsDb, peakDb: vm.peakDb, clipping: vm.isClipping)
                 .frame(width: 84, height: 18)
 
-            // Offline Test Signal toggle + quick 700/200 Hz pitch switch
+            // Section 6: Offline CW Test Signal generator toggle + quick 200 Hz / 700 Hz pitch flip button.
             HStack(spacing: 3) {
                 Button(action: { vm.toggleTestSignal() }) {
                     HStack(spacing: 4) {
@@ -147,7 +164,7 @@ struct AudioBarView: View {
                 .buttonStyle(.plain)
                 .help("Toggle simulated CW test signal (CQ CQ DE KD8UFZ K)")
 
-                // Quick 200 Hz / 700 Hz test pitch flip
+                // Quick 200 Hz / 700 Hz test pitch flip also snapping the decoder lock reticle to match.
                 Button(action: {
                     let nextHz: Float = (vm.testSignalFreqHz < 400.0) ? 700.0 : 200.0
                     vm.configureTestSignalPitch(nextHz)
@@ -167,7 +184,7 @@ struct AudioBarView: View {
 
             Divider().frame(height: 18)
 
-            // Sidetone Offset / One-Click Snap Selector (200 Hz – 750 Hz)
+            // Section 7: Sidetone Offset Picker & One-Click Waterfall Snap (200 Hz – 750 Hz).
             HStack(spacing: 4) {
                 Text("PITCH")
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -197,7 +214,7 @@ struct AudioBarView: View {
 
             Spacer(minLength: 2)
 
-            // Background TX Active Warning Pill (visible after 1st Esc closes TX compose while still sending)
+            // Section 8: Background TX Active Warning Pill (visible after 1st Esc hides TX bar while FIFO drains).
             if vm.isTxTransmitting && !vm.isTxPaneOpen {
                 Button(action: { vm.abortTx() }) {
                     HStack(spacing: 4) {
@@ -217,7 +234,7 @@ struct AudioBarView: View {
                 .help("Active FIFO transmission draining in background — press Esc to abort immediately")
             }
 
-            // Live Keyer Hardware Status Badge & Registry Popover
+            // Section 9: Live Keyer Hardware Status Badge & Serial Registry Popover trigger.
             Button(action: {
                 vm.refreshSerialPortsAndAutoProbe()
                 showKeyerPopover.toggle()
@@ -244,7 +261,7 @@ struct AudioBarView: View {
                 KeyerSettingsPopover(vm: vm)
             }
 
-            // TX Compose Split Toggle (Cmd+I / Ctrl+I) — shows lock icon when Keyer Presence Gate is engaged
+            // Section 10: TX Compose Bar Toggle (Cmd+I / Ctrl+I) — shows lock icon when Keyer Presence Gate is engaged.
             Button(action: { vm.toggleTxPane() }) {
                 HStack(spacing: 4) {
                     if !vm.isTextTxUnlocked {
@@ -268,7 +285,7 @@ struct AudioBarView: View {
                   ? "Toggle TX Compose & FIFO Queue pane (Cmd+I / Ctrl+I)"
                   : "Manual Key Mode — Connect USB Keyer to unlock Text TX")
 
-            // Compact Hide/Show QSL Logger Pane Toggle (Cmd+L)
+            // Section 11: Compact Hide/Show QSL Logger Pane Toggle (Cmd+L).
             Button(action: { vm.toggleQsoLogger() }) {
                 Image(systemName: "sidebar.right")
                     .font(.system(size: 12, weight: .semibold))
@@ -280,7 +297,7 @@ struct AudioBarView: View {
             .buttonStyle(.plain)
             .help(vm.isQsoLoggerVisible ? "Hide QSL Logger Pane (⌘L)" : "Show QSL Logger Pane (⌘L)")
 
-            // Settings Button (Cmd+,)
+            // Section 12: Modal Settings Sheet Button (Cmd+,).
             Button(action: { vm.showSettingsSheet = true }) {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 12))
@@ -303,6 +320,7 @@ struct AudioBarView: View {
         )
     }
 
+    /// @brief Computes the operator-facing label for the hardware keyer badge (Simulated, Native, Generic USB, or Manual).
     private var keyerBadgeLabel: String {
         if vm.isSimulatedKiloCwKeyer {
             return "KiloCW Keyer: Connected (Sim)"
@@ -314,18 +332,29 @@ struct AudioBarView: View {
     }
 }
 
+/// @brief Compact horizontal audio level meter displaying green-yellow-orange RMS fill, peak-hold tick, and CLIP LED.
 private struct AudioLevelMeterView: View {
+    // MARK: - Meter Inputs
+
+    /// @brief Current RMS input level in dBFS.
     let rmsDb: Float
+    /// @brief Decaying peak-hold input level in dBFS.
     let peakDb: Float
+    /// @brief `true` when input samples hit full-scale clipping (`>= 0 dBFS`).
     let clipping: Bool
 
+    /// @brief Normalizes a dBFS value in `[-60, 0]` onto `[0.0, 1.0]` for bar width calculation.
+    /// @param db Signal level in dBFS.
+    /// @return Clamped normalized scalar in `[0.0, 1.0]`.
     private func dbToNorm(_ db: Float) -> CGFloat {
         let clamped = min(max(db, -60.0), 0.0)
         return CGFloat((clamped + 60.0) / 60.0)
     }
 
+    /// @brief Renders the horizontal RMS gradient bar, sliding peak-hold indicator, and right-aligned CLIP badge.
     var body: some View {
         HStack(spacing: 4) {
+            // Horizontal RMS gradient track with peak-hold cursor.
             GeometryReader { geo in
                 let w = geo.size.width
                 let rmsW = w * dbToNorm(rmsDb)
@@ -359,6 +388,7 @@ private struct AudioLevelMeterView: View {
             }
             .frame(height: 10)
 
+            // Red CLIP warning indicator illuminated when input headroom is exceeded.
             Text("CLIP")
                 .font(.system(size: 8, weight: .bold, design: .monospaced))
                 .foregroundColor(clipping ? .white : Color(white: 0.35))
@@ -370,11 +400,16 @@ private struct AudioLevelMeterView: View {
     }
 }
 
+/// @brief Popover inspector displaying the active USB keyer profile, firmware handshake, offline simulator toggle,
+///        TX sidetone volume slider, and manual IOKit serial port connection controls.
 private struct KeyerSettingsPopover: View {
+    /// @brief Shared reactive ViewModel managing keyer profiles, IOKit serial ports, and sidetone volume.
     @ObservedObject var vm: EngineViewModel
 
+    /// @brief Vertical popover form listing active keyer telemetry, simulator switch, sidetone gain, and serial picker.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Popover Title Header & Verification Status Pill
             HStack {
                 Text("KEYER DEVICE REGISTRY")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -385,7 +420,7 @@ private struct KeyerSettingsPopover: View {
                     .foregroundColor(vm.isKeyerConnected ? .green : .orange)
             }
 
-            // Active status summary
+            // Active status summary card (profile name, handshake banner, paired audio routing path).
             VStack(alignment: .leading, spacing: 2) {
                 Text(vm.keyerProfileName)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -403,7 +438,7 @@ private struct KeyerSettingsPopover: View {
             .background(Color.black.opacity(0.25))
             .cornerRadius(5)
 
-            // Offline Simulated KiloCW Hardware Keyer Toggle (for verifying Presence Gate & Type C)
+            // Offline Simulated KiloCW Hardware Keyer Toggle (for verifying Presence Gate & Type C audio routing).
             Toggle(isOn: Binding(
                 get: { vm.isSimulatedKiloCwKeyer },
                 set: { vm.setSimulatedKiloCwKeyer($0) }
@@ -421,7 +456,7 @@ private struct KeyerSettingsPopover: View {
 
             Divider()
 
-            // Built-in Audio Sidetone Monitor Level
+            // Built-in Audio Sidetone Monitor Level (0%–80% headroom cap).
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Sidetone Monitor")
@@ -441,7 +476,7 @@ private struct KeyerSettingsPopover: View {
 
             Divider()
 
-            // Physical USB Keyer Profile & Port Selector
+            // Physical USB Keyer Profile & `/dev/cu.*` Serial Port Selector with rescan and connect/disconnect actions.
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Physical USB Keyer")

@@ -1,23 +1,37 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 John Durham (KD8UFZ)
+//---------------------------------------------
+// @file: platform/macos/Sources/SettingsView.swift
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-06
+// @description: Modal SwiftUI Settings sheet (Cmd+,) providing four tabs for Audio & Waterfall, Keyer Hardware, Station & ADIF, and OrdnanceOS Team Sync.
+// @license: SPDX-License-Identifier: GPL-3.0-or-later
+//---------------------------------------------
 
 import SwiftUI
 
-/// Minimal high-contrast Settings sheet (Cmd+,) with 4 focused tabs:
-///   1. Audio & Waterfall
-///   2. Keyer Hardware
-///   3. Station & ADIF
-///   4. OrdnanceOS Team (Scaffold)
+/// @brief Minimal high-contrast modal Settings sheet (`Cmd+,`) with 4 focused configuration tabs:
+///        1. Audio & Waterfall (default sidetone pitch, squelch sensitivity, waterfall color palette)
+///        2. Keyer Hardware (detected profile, Presence Gate lockout, offline simulation, TX WPM & Farnsworth)
+///        3. Station & ADIF (operator callsign, grid square, persistent `.adi` logbook path)
+///        4. OrdnanceOS Team (mesh/node sync scaffold backed by C++20 `OrdnanceSyncClient`)
 struct SettingsView: View {
+    // MARK: - View State & Constants
+
+    /// @brief Shared reactive ViewModel holding persisted station, audio, keyer, and sync configuration.
     @ObservedObject var vm: EngineViewModel
+    /// @brief SwiftUI environment action used by the Done button to dismiss the sheet.
     @Environment(\.dismiss) private var dismiss
+    /// @brief Index of the active settings tab (`0`..`3`).
     @State private var selectedTab: Int = 0
 
+    /// @brief Standard CW sidetone pitch offsets (Hz) offered in the default offset picker.
     private let sidetonePresets: [Float] = [200, 300, 400, 500, 600, 650, 700, 750]
 
+    // MARK: - View Body
+
+    /// @brief Renders the sheet header (`Cmd+Return` to save & close) and the 4-tab grouped form layout.
     var body: some View {
         VStack(spacing: 0) {
-            // Header
+            // Sheet Title Bar: brand header, version label, and Cmd+Return Done button.
             HStack {
                 Text("KiloCW SETTINGS")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
@@ -39,8 +53,9 @@ struct SettingsView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
+            // 4-Tab Preferences Container
             TabView(selection: $selectedTab) {
-                // 1. Audio & Waterfall
+                // Tab 0: Audio & Waterfall (default pitch snap, squelch threshold, shader colormap, input classification).
                 Form {
                     Section("Receiver Audio & Pitch (200–1,200 Hz)") {
                         Picker("Default Sidetone Offset", selection: $vm.sidetonePresetHz) {
@@ -83,7 +98,7 @@ struct SettingsView: View {
                 .tabItem { Label("Audio & Waterfall", systemImage: "waveform") }
                 .tag(0)
 
-                // 2. Keyer Hardware
+                // Tab 1: Keyer Hardware (detected profile telemetry, presence gate, simulation toggle, TX/Farnsworth speed).
                 Form {
                     Section("Detected Keyer Profile") {
                         LabeledContent("Status", value: vm.isKeyerConnected ? "Connected" : "Manual Key Mode")
@@ -141,7 +156,7 @@ struct SettingsView: View {
                 .tabItem { Label("Keyer Hardware", systemImage: "cable.connector.horizontal") }
                 .tag(1)
 
-                // 3. Station & ADIF
+                // Tab 2: Station & ADIF (operator callsign/grid metadata and persistent ADIF 3.1.4 path).
                 Form {
                     Section("Operator Station") {
                         TextField("My Callsign (e.g. KD8UFZ)", text: $vm.myCallsign)
@@ -167,7 +182,7 @@ struct SettingsView: View {
                 .tabItem { Label("Station & ADIF", systemImage: "antenna.radiowaves.left.and.right") }
                 .tag(2)
 
-                // 4. OrdnanceOS Team Integration (Scaffold)
+                // Tab 3: OrdnanceOS Team Integration (endpoint/node/channel fields + live stub connectivity test).
                 Form {
                     Section("OrdnanceOS Team Node (Scaffold)") {
                         Toggle("Sync with OrdnanceOS Team Node", isOn: $vm.ordnanceSyncEnabled)
@@ -207,6 +222,21 @@ struct SettingsView: View {
                         Text("Backed by core/net/OrdnanceSyncClient (C++20) — ready to bind to OrdnanceOS mesh / TAK / shared field logbook transport once finalized.")
                             .font(.system(size: 10.5))
                             .foregroundColor(.secondary)
+                    }
+
+                    Section("Bug Reports & Diagnostics") {
+                        HStack(spacing: 10) {
+                            Button("Report Issue on GitHub") {
+                                vm.openErrorReportOnGitHub()
+                            }
+                            Button("Email Maintainer") {
+                                vm.openErrorReportByEmail()
+                            }
+                            Spacer()
+                            Text("kilo.kilo.delta8@gmail.com")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
                     }
                 }
                 .formStyle(.grouped)

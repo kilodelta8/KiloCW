@@ -1,5 +1,10 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 John Durham (KD8UFZ)
+//---------------------------------------------
+// @file: core/tests/test_core.cpp
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-06
+// @description: Standalone C++20 unit and integration test suite validating KiloCW DSP, CW decoding, TX keyer loopback, ADIF 3.1.4 persistence, C ABI, speaker monitor, and self-healing recovery.
+// @license: SPDX-License-Identifier: GPL-3.0-or-later
+//---------------------------------------------
 
 #include <cmath>
 #include <cstdio>
@@ -22,8 +27,10 @@
 
 namespace {
 
+/// @brief Global failure counter incremented by every failed `CHECK` assertion across the test suite.
 int g_failures = 0;
 
+/// @brief Minimal non-aborting test assertion macro that logs file, line, and diagnostic message on failure.
 #define CHECK(cond, msg)                                                        \
     do {                                                                        \
         if (!(cond)) {                                                          \
@@ -33,7 +40,9 @@ int g_failures = 0;
         }                                                                       \
     } while (0)
 
+/// @brief Verifies RealFFT frequency bin localization and single-sided dBFS amplitude calibration for a 700 Hz sine wave.
 void test_fft_peak_accuracy() {
+    // Synthesize a 2048-point 700 Hz sine wave at 12 kHz (matching the 4x-decimated waterfall sample rate).
     constexpr int sr = 12000;
     constexpr size_t n = 2048;
     kilocw::dsp::RealFFT fft(n);
@@ -45,6 +54,7 @@ void test_fft_peak_accuracy() {
     std::vector<float> db(fft.num_bins());
     fft.compute_magnitude_db(sig.data(), db.data());
 
+    // Locate the highest-magnitude non-DC spectral bin.
     size_t max_bin = 0;
     float max_val = -200.0f;
     for (size_t i = 1; i < db.size(); ++i) {
@@ -53,29 +63,36 @@ void test_fft_peak_accuracy() {
             max_bin = i;
         }
     }
+    // Bin spacing is 12000/2048 ~= 5.86 Hz; 0.8 amplitude corresponds to 20*log10(0.8) ~= -1.94 dBFS.
     const float peak_hz = static_cast<float>(max_bin) * (static_cast<float>(sr) / static_cast<float>(n));
     CHECK(std::abs(peak_hz - 700.0f) <= 6.5f, "FFT peak frequency should be within 6.5 Hz of 700 Hz");
     CHECK(max_val > -4.0f && max_val < 1.0f, "FFT 0.8 amplitude sine peak should be near -1.9 dBFS");
 }
 
+/// @brief Tests end-to-end RX CW decoding and WPM tracking across varying speeds, pitches, QSB, and noise levels.
+/// @param wpm Ground-truth Morse transmission speed in WPM.
+/// @param freq_hz Carrier pitch in Hz.
+/// @param noise_amp Simulated HF band noise amplitude.
 void test_adaptive_cw_decoder_wpm(float wpm, float freq_hz, float noise_amp) {
     constexpr int sr = 48000;
     kilocw::dsp::TestSignalGenerator gen(sr);
-    // Repeat twice so adaptive WPM settles on first pass and decodes cleanly on second
+    // Repeat twice so adaptive WPM settles on first pass and decodes cleanly on second with QSB and QRN active.
     const std::string msg = "CQ CQ DE KD8UFZ K   ";
     gen.configure(sr, freq_hz, wpm, msg, 0.38f, noise_amp, true, true);
 
+    // Lock RX pipeline to the exact tone pitch and capture all emitted text.
     kilocw::dsp::RxPipeline rx(sr);
     rx.set_lock_frequency(freq_hz);
     std::string decoded;
     rx.set_text_callback([&](const std::string& s) { decoded += s; });
 
-    // Compute enough duration for ~2.2 repetitions of message
+    // Compute enough duration for ~2.2 repetitions of message (~240 dit units per pass).
     const double dit_sec = 1.2 / static_cast<double>(wpm);
     const double est_sec = std::max(8.0, dit_sec * 240.0 * 2.2);
     const size_t total_samples = static_cast<size_t>(est_sec * sr);
     std::vector<float> buf(1024);
 
+    // Stream synthetic audio in realistic 1024-sample hardware callback chunks.
     size_t done = 0;
     while (done < total_samples) {
         const size_t n = std::min(buf.size(), total_samples - done);
@@ -84,6 +101,7 @@ void test_adaptive_cw_decoder_wpm(float wpm, float freq_hz, float noise_amp) {
         done += n;
     }
 
+    // Verify both accurate text recovery and WPM estimator convergence within tolerance.
     const auto tel = rx.telemetry();
     const bool found_call = decoded.find("DE KD8UFZ K") != std::string::npos;
     if (!found_call) {
@@ -95,10 +113,11 @@ void test_adaptive_cw_decoder_wpm(float wpm, float freq_hz, float noise_amp) {
           "Estimated WPM should track true WPM (" + std::to_string(static_cast<int>(wpm)) + ")");
 }
 
+/// @brief Ensures the adaptive squelch and debounce filters emit zero spurious characters on pure HF noise + QRN crashes.
 void test_noise_and_static_rejection() {
     constexpr int sr = 48000;
     kilocw::dsp::TestSignalGenerator noise_only(sr);
-    // Zero CW signal amplitude, pure HF band noise + static crashes
+    // Zero CW signal amplitude (0.0f), pure HF band noise + impulsive static crashes.
     noise_only.configure(sr, 700.0f, 20.0f, "CQ CQ", 0.0f, 0.15f, false, true);
 
     kilocw::dsp::RxPipeline rx(sr);
@@ -106,6 +125,7 @@ void test_noise_and_static_rejection() {
     std::string decoded;
     rx.set_text_callback([&](const std::string& s) { decoded += s; });
 
+    // Stream ~8.5 seconds (400 * 1024 samples) of pure QRN/band noise.
     std::vector<float> buf(1024);
     for (int i = 0; i < 400; ++i) {  // ~8.5 seconds of pure noise + static crashes
         noise_only.generate(buf.data(), buf.size());
@@ -118,11 +138,13 @@ void test_noise_and_static_rejection() {
     CHECK(decoded.empty(), "Pure band noise + static crashes must not print false characters");
 }
 
+/// @brief Verifies adjacent-channel selectivity: a strong 700 Hz CW signal must not trigger a decoder locked at 450 Hz.
 void test_off_frequency_rejection() {
     constexpr int sr = 48000;
     kilocw::dsp::TestSignalGenerator gen(sr);
     gen.configure(sr, 700.0f, 20.0f, "CQ CQ DE KD8UFZ K ", 0.40f, 0.02f, false, false);
 
+    // Tune RX narrowband filter 250 Hz away from the active 700 Hz station.
     kilocw::dsp::RxPipeline rx(sr);
     rx.set_lock_frequency(450.0f);  // 250 Hz away from 700 Hz signal
     std::string decoded;
@@ -136,6 +158,7 @@ void test_off_frequency_rejection() {
     CHECK(decoded.empty(), "Narrow bandpass + Goertzel at 450 Hz must reject 700 Hz signal");
 }
 
+/// @brief Validates keyer presence gating, FIFO TX queueing, click-free sidetone loopback decoding, and immediate TX abort.
 void test_tx_fifo_and_sidetone_loopback() {
     constexpr int sr = 48000;
     kilocw::KiloCWEngine engine(sr);
@@ -146,12 +169,13 @@ void test_tx_fifo_and_sidetone_loopback() {
     engine.set_tx_wpm(22.0f);
     engine.set_tx_mode(kilocw::TxSendMode::SendOnEnter);
 
-    // Unlock TX via Simulated KiloCW Keyer (verifying Keyer Presence Gate!)
+    // Unlock TX via Simulated KiloCW Keyer (verifying Keyer Presence Gate blocks TX while disconnected!).
     CHECK(!engine.is_text_tx_unlocked(), "Text TX must start locked when no hardware keyer is connected");
     CHECK(engine.tx_enqueue_line("BLOCKED") == 0, "Presence gate must block TX enqueue while disconnected");
     engine.set_simulated_kilocw_keyer(true);
     CHECK(engine.is_text_tx_unlocked(), "Simulated KiloCW Keyer must unlock text TX");
 
+    // Enqueue two sequential lines and verify FIFO state machine starts item 1 while queuing item 2.
     const uint64_t id1 = engine.tx_enqueue_line("TU 599");
     const uint64_t id2 = engine.tx_enqueue_line("DE W1AW K");
     CHECK(id1 > 0 && id2 > id1, "FIFO queue should assign monotonic IDs");
@@ -161,13 +185,13 @@ void test_tx_fifo_and_sidetone_loopback() {
     CHECK(snap0[0].state == kilocw::TxItemState::Sending, "First item should be SENDING");
     CHECK(snap0[1].state == kilocw::TxItemState::Queued, "Second item should be QUEUED");
 
-    // Loopback TX sidetone directly into RX pipeline and verify clean click-free decoding
+    // Loopback TX sidetone directly into RX pipeline and measure maximum sample-to-sample derivative for clicks.
     std::vector<float> tx_buf(512);
     float max_step_delta = 0.0f;
     float prev_sample = 0.0f;
     std::string rx_decoded;
 
-    // 10 seconds at 22 WPM is plenty for both strings
+    // 10 seconds at 22 WPM is plenty for both strings to finish keying and flush inter-word spacing.
     const size_t total_blocks = static_cast<size_t>((10.0 * sr) / static_cast<double>(tx_buf.size()));
     for (size_t b = 0; b < total_blocks; ++b) {
         engine.render_tx_audio(tx_buf.data(), tx_buf.size(), sr);
@@ -185,8 +209,8 @@ void test_tx_fifo_and_sidetone_loopback() {
               snap1[1].state == kilocw::TxItemState::Sent,
           "Both FIFO items should complete sequentially as SENT");
 
-    // Max adjacent sample delta of a 700 Hz sine at amplitude 0.45 is 0.45 * 2*pi*700/48000 ≈ 0.041
-    // A hard click would jump by up to 0.45!
+    // Max adjacent sample delta of a 700 Hz sine at amplitude 0.45 is 0.45 * 2*pi*700/48000 ~= 0.041;
+    // a hard unshaped keying click would jump by up to 0.45!
     CHECK(max_step_delta < 0.08f, "Raised-cosine sidetone must be click-free (no step discontinuities)");
 
     if (rx_decoded.find("TU 599") == std::string::npos ||
@@ -197,7 +221,7 @@ void test_tx_fifo_and_sidetone_loopback() {
               rx_decoded.find("DE W1AW K") != std::string::npos,
           "TX sidetone loopback should decode both FIFO strings cleanly");
 
-    // Verify abort immediately cancels active & queued items
+    // Verify abort immediately cancels both active & queued items and releases key-down.
     engine.tx_enqueue_line("CQ CQ CQ");
     engine.tx_enqueue_line("TEST TEST");
     engine.render_tx_audio(tx_buf.data(), tx_buf.size(), sr);
@@ -207,6 +231,7 @@ void test_tx_fifo_and_sidetone_loopback() {
     CHECK(!engine.tx_is_key_down(), "Abort must force key-up immediately");
 }
 
+/// @brief Tests Send-As-You-Type mode where live typed characters append to a single active SENDING item.
 void test_send_as_you_type() {
     constexpr int sr = 48000;
     kilocw::KiloCWEngine engine(sr);
@@ -215,12 +240,14 @@ void test_send_as_you_type() {
     engine.set_tx_mode(kilocw::TxSendMode::SendAsYouType);
     engine.set_simulated_kilocw_keyer(true);
 
+    // Type two characters live and confirm they coalesce into one SENDING queue item.
     engine.tx_append_live_char('K');
     engine.tx_append_live_char('7');
     auto snap = engine.tx_queue_snapshot();
     CHECK(snap.size() == 1 && snap[0].text == "K7" && snap[0].state == kilocw::TxItemState::Sending,
           "Send-As-You-Type should append live chars to single SENDING item");
 
+    // Render ~2.1 seconds of audio so both characters complete keying.
     std::vector<float> buf(512);
     for (int i = 0; i < 200; ++i) {
         engine.render_tx_audio(buf.data(), buf.size(), sr);
@@ -229,9 +256,11 @@ void test_send_as_you_type() {
     CHECK(snap[0].chars_sent == 2, "Live typed chars should finish keying");
 }
 
+/// @brief Validates ADIF 3.1.4 band derivation, tag formatting/byte-lengths, file export, and disk reload.
 void test_adif_314_persistence_and_export() {
     using kilocw::adif::AdifLogger;
 
+    // Spot-check frequency-to-band derivation across HF and VHF amateur bands.
     CHECK(AdifLogger::derive_band_from_freq_str("7.030") == "40m", "7.030 MHz -> 40m");
     CHECK(AdifLogger::derive_band_from_freq_str("14.060") == "20m", "14.060 MHz -> 20m");
     CHECK(AdifLogger::derive_band_from_freq_str("3.560") == "80m", "3.560 MHz -> 80m");
@@ -244,6 +273,7 @@ void test_adif_314_persistence_and_export() {
     const std::string log_file = (tmp_dir / "kilocw_log.adi").string();
     const std::string exp_file = (tmp_dir / "export.adi").string();
 
+    // Log a QSO with lowercase callsign and omitted band/mode to verify auto-normalization and export.
     {
         AdifLogger logger;
         CHECK(logger.set_log_path(log_file), "Should initialize ADIF log file");
@@ -263,7 +293,7 @@ void test_adif_314_persistence_and_export() {
         CHECK(logger.export_adif(exp_file), "Should export ADIF 3.1.4 file");
     }
 
-    // Verify raw ADIF 3.1.4 content
+    // Verify raw serialized ADIF 3.1.4 header and exact length-prefixed field tags.
     std::ifstream ifs(exp_file);
     std::ostringstream ss;
     ss << ifs.rdbuf();
@@ -282,7 +312,7 @@ void test_adif_314_persistence_and_export() {
     CHECK(content.find("<COMMENT:14>John OH QRP 5W") != std::string::npos, "Must include COMMENT with exact length");
     CHECK(content.find("<EOR>") != std::string::npos, "Must include <EOR>");
 
-    // Verify persistence reload
+    // Verify persistence reload into a fresh AdifLogger instance.
     AdifLogger reloaded;
     CHECK(reloaded.set_log_path(log_file), "Should reload persisted ADIF log");
     CHECK(reloaded.count() == 1, "Reloaded log should have 1 QSO");
@@ -292,6 +322,7 @@ void test_adif_314_persistence_and_export() {
     std::filesystem::remove_all(tmp_dir);
 }
 
+/// @brief Exercises the C ABI bridge (`kilocw_bridge.h`) with the internal test signal, waterfall draining, and band helper.
 void test_c_abi_test_signal_pipeline() {
     KiloCWEngineHandle* h = kilocw_create(48000);
     CHECK(h != nullptr, "kilocw_create should return valid handle");
@@ -306,7 +337,7 @@ void test_c_abi_test_signal_pipeline() {
     std::string decoded;
     char text_buf[512];
 
-    // Run ~12 seconds of real-time test signal through render_tx_audio
+    // Run ~12 seconds (1125 * 512 samples) of real-time test signal through render_tx_audio and drain outputs.
     for (int i = 0; i < 1125; ++i) {
         kilocw_render_tx_audio(h, out.data(), out.size(), 48000);
         total_wf_rows += kilocw_drain_waterfall_rows(h, wf_buf.data(), 32);
@@ -319,6 +350,7 @@ void test_c_abi_test_signal_pipeline() {
     CHECK(total_wf_rows > 400, "Test signal should produce continuous waterfall FFT rows");
     CHECK(decoded.find("KD8UFZ") != std::string::npos, "C ABI test signal must decode KD8UFZ");
 
+    // Verify stateless C ABI band-derivation utility.
     char band[16] = {};
     kilocw_derive_band("14.060", band, sizeof(band));
     CHECK(std::strcmp(band, "20m") == 0, "C ABI kilocw_derive_band('14.060') == '20m'");
@@ -326,11 +358,12 @@ void test_c_abi_test_signal_pipeline() {
     kilocw_destroy(h);
 }
 
+/// @brief Tests 200 Hz low-pitch CW decoding, USB keyer profile matching, RX/TX chat-to-ADIF `<NOTES>`, and OrdnanceOS sync stub.
 void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
-    // 1. 200 Hz low-pitch decoding
+    // 1. 200 Hz low-pitch decoding validates bandpass selectivity near the lower waterfall edge.
     test_adaptive_cw_decoder_wpm(20.0f, 200.0f, 0.03f);
 
-    // 2. Keyer Profile Registry matching (KiloCW Native, K1EL WinKeyer, Digirig DTR/RTS)
+    // 2. Keyer Profile Registry matching (KiloCW Native, K1EL WinKeyer, Digirig DTR/RTS).
     kilocw::keyer::KeyerProfileRegistry reg;
     auto kc = reg.match_usb_device(0x1209, 0x4B43, "KiloCW Hardware Keyer", "/dev/cu.usbmodemKC1");
     CHECK(kc.has_value() && kc->id == "kilocw_native" && kc->has_integrated_trs_audio,
@@ -344,7 +377,7 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
     CHECK(dr.has_value() && dr->protocol == kilocw::KeyerProtocol::SerialDtrRts && dr->use_dtr_key,
           "Registry must match Digirig DTR/RTS keyer");
 
-    // 3. Two-color RX/TX chat transcript -> ADIF 3.1.4 <NOTES> embedding & OrdnanceOS stub
+    // 3. Two-color RX/TX chat transcript -> ADIF 3.1.4 <NOTES> embedding & OrdnanceOS stub validation.
     constexpr int sr = 48000;
     kilocw::KiloCWEngine eng(sr);
     eng.set_lock_frequency(200.0f);
@@ -362,7 +395,7 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
     eng.configure_ordnance_sync(oc);
     CHECK(eng.test_ordnance_sync_connection(), "OrdnanceOS sync stub should validate cleanly");
 
-    // Feed 200 Hz RX signal (~10s for full message), then send TX reply via simulated KiloCW keyer
+    // Feed 200 Hz RX signal (~10s for full message), then send TX reply via simulated KiloCW keyer.
     eng.configure_test_signal(200.0f, 22.0f, "CQ DE KD8UFZ K   ");
     eng.set_test_signal_enabled(true);
     std::vector<float> buf(512);
@@ -379,6 +412,7 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
         eng.render_tx_audio(buf.data(), buf.size(), sr);
     }
 
+    // Confirm both RX and TX bubbles were recorded in the session chat transcript.
     const auto chat = eng.chat_snapshot();
     bool has_rx = false, has_tx = false;
     for (const auto& m : chat) {
@@ -393,7 +427,7 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
     rec.comment = "John OH";
     CHECK(eng.log_qso(rec), "Should commit QSO with auto-attached <NOTES> transcript");
 
-    // Verify <NOTES:len> was written to ADIF 3.1.4 file and QSO buffer boundary advanced
+    // Verify <NOTES:len> was written to ADIF 3.1.4 file and QSO buffer boundary advanced cleanly.
     std::ifstream ifs(log_file);
     std::ostringstream ss;
     ss << ifs.rdbuf();
@@ -406,12 +440,14 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
     std::filesystem::remove_all(tmp_dir);
 }
 
+/// @brief Tests live RX-to-speaker pass-through volume scaling, automatic muting during TX, and clean resumption after abort.
 void test_speaker_monitor_passthrough_and_tx_automute() {
     constexpr int sr = 48000;
     kilocw::KiloCWEngine eng(sr);
     eng.set_sidetone_volume(0.0f);  // isolate speaker pass-through from sidetone in this assertion
     eng.set_speaker_monitor_volume(0.8f);
 
+    // Prepare a 512-sample 700 Hz 0.5-amplitude RX test tone.
     std::vector<float> rx_tone(512);
     std::vector<float> spk_out(512);
     constexpr double two_pi = 6.283185307179586476925286766559;
@@ -419,7 +455,7 @@ void test_speaker_monitor_passthrough_and_tx_automute() {
         rx_tone[i] = 0.5f * static_cast<float>(std::sin(two_pi * 700.0 * static_cast<double>(i) / sr));
     }
 
-    // 1. Monitor OFF -> output must remain silent
+    // 1. Monitor OFF -> output must remain completely silent.
     eng.set_speaker_monitor_enabled(false);
     eng.process_rx_audio(rx_tone.data(), rx_tone.size());
     eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
@@ -427,7 +463,7 @@ void test_speaker_monitor_passthrough_and_tx_automute() {
     for (float s : spk_out) peak_off = std::max(peak_off, std::abs(s));
     CHECK(peak_off < 1e-5f, "Speaker output must be silent when Speaker Monitor is OFF");
 
-    // 2. Monitor ON -> incoming RX audio plays cleanly at monitor volume (~0.5 * 0.8 = 0.4)
+    // 2. Monitor ON -> incoming RX audio plays cleanly at monitor volume (~0.5 * 0.8 = 0.4).
     eng.set_speaker_monitor_enabled(true);
     eng.process_rx_audio(rx_tone.data(), rx_tone.size());
     eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
@@ -436,11 +472,11 @@ void test_speaker_monitor_passthrough_and_tx_automute() {
     CHECK(peak_on > 0.30f && peak_on <= 0.45f,
           "Speaker Monitor ON must pass through incoming RX audio at configured volume");
 
-    // 3. Active TX transmission -> must auto-mute speaker pass-through to prevent feedback
+    // 3. Active TX transmission -> must auto-mute speaker pass-through to prevent feedback.
     eng.set_simulated_kilocw_keyer(true);
     eng.set_tx_wpm(20.0f);
     eng.tx_enqueue_line("CQ CQ");
-    // Render 2 blocks so 4 ms mute ramp settles completely to zero
+    // Render 2 blocks (~21 ms) so the 4 ms mute ramp settles completely to zero.
     eng.process_rx_audio(rx_tone.data(), rx_tone.size());
     eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
     eng.process_rx_audio(rx_tone.data(), rx_tone.size());
@@ -450,7 +486,7 @@ void test_speaker_monitor_passthrough_and_tx_automute() {
     for (float s : spk_out) peak_tx = std::max(peak_tx, std::abs(s));
     CHECK(peak_tx < 1e-4f, "Speaker pass-through must be muted during active TX");
 
-    // 4. After TX aborts -> pass-through automatically resumes cleanly
+    // 4. After TX aborts -> pass-through automatically resumes cleanly.
     eng.tx_abort();
     eng.process_rx_audio(rx_tone.data(), rx_tone.size());
     eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
@@ -460,8 +496,9 @@ void test_speaker_monitor_passthrough_and_tx_automute() {
     CHECK(peak_resumed > 0.30f, "Speaker Monitor must resume passing RX audio once TX ends");
 }
 
+/// @brief Tests DSP NaN/Inf self-healing, ADIF contest/date-range filtered exports, `.bak` corruption recovery, and ESP32-S3 matching.
 void test_self_healing_dsp_and_adif_backup_and_filters() {
-    // 1. Self-healing DSP NaN/Inf guard
+    // 1. Self-healing DSP NaN/Inf guard: inject NaN/+Inf/-Inf and verify all telemetry stays finite.
     kilocw::dsp::RxPipeline rx(48000);
     rx.set_lock_frequency(700.0f);
     std::vector<float> bad(256, 0.0f);
@@ -473,7 +510,7 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
     CHECK(std::isfinite(tel.snr_db) && std::isfinite(tel.signal_level) && std::isfinite(tel.estimated_wpm),
           "DSP pipeline must remain finite and self-heal after NaN/Inf input samples");
 
-    // 2. Atomic ADIF persistence, backup recovery, <CONTEST_ID>, and filtered exports
+    // 2. Atomic ADIF persistence, backup recovery, <CONTEST_ID>, and filtered exports.
     const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_v004_adif_test";
     std::filesystem::remove_all(tmp_dir);
     const std::string log_path = (tmp_dir / "kilocw_log.adi").string();
@@ -484,6 +521,7 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
         kilocw::adif::AdifLogger logger;
         CHECK(logger.set_log_path(log_path), "Initialize atomic ADIF log");
 
+        // Log three QSOs spanning two contest IDs and three UTC dates.
         kilocw::QsoRecord q1{};
         q1.callsign = "W1AW";
         q1.qso_date = "20261201";
@@ -509,6 +547,7 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
         CHECK(logger.export_adif_by_date_range(date_out, "20261204", "20261206"), "Export filtered by date range");
     }
 
+    // Helper lambda reads an exported ADIF file back into memory for round-trip parsing checks.
     auto read_all = [](const std::string& p) {
         std::ifstream ifs(p);
         std::ostringstream ss;
@@ -524,7 +563,7 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
     CHECK(date_recs.size() == 2 && date_recs[0].callsign == "K7RAT" && date_recs[1].callsign == "N0CALL",
           "Date-range export must contain exactly QSOs within 20261204..20261206");
 
-    // Simulate corrupted/truncated primary ADIF log -> verify automatic .bak recovery
+    // Simulate corrupted/truncated primary ADIF log -> verify automatic .bak recovery on reload.
     {
         std::ofstream corrupt(log_path, std::ios::out | std::ios::trunc);
         corrupt << "CORRUPT_NO_RECORDS";
@@ -535,7 +574,7 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
         CHECK(recovered.count() >= 2, "Must recover valid QSOs automatically from .bak backup");
     }
 
-    // 3. Espressif ESP32-S3 Keyer Registry match
+    // 3. Espressif ESP32-S3 Keyer Registry match verifies VID 0x303A detection and SOH handshake command.
     kilocw::keyer::KeyerProfileRegistry reg;
     auto esp = reg.match_usb_device(0x303A, 0x1001, "KiloCW Keyer Hub", "/dev/cu.usbmodem1101");
     CHECK(esp.has_value() && esp->id == "kilocw_native" && esp->handshake_cmd == "\x01ID?\n",
@@ -544,11 +583,54 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
     std::filesystem::remove_all(tmp_dir);
 }
 
+/// @brief Verifies centralized ErrorReporter GitHub Issue URL, maintainer email mailto URL,
+///        plain-text payload formatting, and C ABI round-trip lifecycle.
+void test_error_reporter_urls() {
+    auto* h = kilocw_create(48000);
+    CHECK(h != nullptr, "Create handle for ErrorReporter test");
+    CHECK(!kilocw_has_error_report(h), "Fresh engine must have no active error report");
+
+    kilocw_report_error(
+        h,
+        "CoreAudio",
+        "AVAudioIONodeImpl::SetOutputFormat failed",
+        "Device: MacBook Pro Microphone (2ch @ 48000 Hz)",
+        "macOS 15.8.3 (x86_64)");
+    CHECK(kilocw_has_error_report(h), "Engine must report active error after kilocw_report_error");
+
+    char gh_url[2048] = {};
+    char mail_url[2048] = {};
+    char plain[2048] = {};
+    CHECK(kilocw_get_error_github_url(h, gh_url, sizeof(gh_url)) > 0, "GitHub URL must be non-empty");
+    CHECK(kilocw_get_error_mailto_url(h, mail_url, sizeof(mail_url)) > 0, "Mailto URL must be non-empty");
+    CHECK(kilocw_get_error_plain_text(h, plain, sizeof(plain)) > 0, "Plain text report must be non-empty");
+
+    const std::string gh(gh_url);
+    const std::string mail(mail_url);
+    const std::string txt(plain);
+
+    CHECK(gh.find("https://github.com/kilodelta8/KiloCW/issues/new?") == 0,
+          "GitHub URL must target kilodelta8/KiloCW new issue endpoint");
+    CHECK(gh.find("CoreAudio") != std::string::npos, "GitHub URL must include component name");
+    CHECK(mail.find("mailto:kilo.kilo.delta8@gmail.com?") == 0,
+          "Mailto URL must target kilo.kilo.delta8@gmail.com");
+    CHECK(txt.find("kilo.kilo.delta8@gmail.com") != std::string::npos &&
+              txt.find("https://github.com/kilodelta8/KiloCW/issues") != std::string::npos,
+          "Plain text report must include both GitHub Issues and maintainer email contacts");
+
+    kilocw_clear_error_report(h);
+    CHECK(!kilocw_has_error_report(h), "Error report must clear after kilocw_clear_error_report");
+    kilocw_destroy(h);
+}
+
 }  // namespace
 
+/// @brief Entry point executing all KiloCW core unit and integration tests and returning 0 on full pass.
+/// @return `0` if every `CHECK` passed; `1` if one or more assertions failed.
 int main() {
     std::cout << "Running KiloCW Core C++20 Test Suite...\n";
     test_fft_peak_accuracy();
+    // Sweep adaptive CW decoder across the full 5..45 WPM operating envelope and varied audio pitches.
     test_adaptive_cw_decoder_wpm(5.0f, 700.0f, 0.03f);
     test_adaptive_cw_decoder_wpm(12.0f, 650.0f, 0.035f);
     test_adaptive_cw_decoder_wpm(20.0f, 700.0f, 0.045f);
@@ -563,6 +645,7 @@ int main() {
     test_200hz_low_pitch_and_chat_adif_notes_and_registry();
     test_speaker_monitor_passthrough_and_tx_automute();
     test_self_healing_dsp_and_adif_backup_and_filters();
+    test_error_reporter_urls();
 
     if (g_failures == 0) {
         std::cout << "[PASS] All KiloCW core tests passed!\n";
