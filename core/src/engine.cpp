@@ -263,6 +263,9 @@ TxSendMode KiloCWEngine::tx_mode() const {
 void KiloCWEngine::set_tx_wpm(float wpm) {
     tx_queue_.set_wpm(wpm);
     serial_keyer_.set_wpm(wpm);
+    if (auto* ext = external_keyer_.load(std::memory_order_acquire); ext != nullptr && ext->is_open()) {
+        ext->set_wpm(wpm);
+    }
 }
 
 /// @brief Returns the current transmit Morse speed in WPM.
@@ -348,7 +351,21 @@ bool KiloCWEngine::is_text_tx_unlocked() const {
     if (!keyer_presence_gate_enabled_.load(std::memory_order_relaxed)) {
         return true;
     }
+    if (auto* ext = external_keyer_.load(std::memory_order_acquire); ext != nullptr && ext->is_open()) {
+        return true;
+    }
     return serial_keyer_.is_open() || simulated_keyer_enabled_.load(std::memory_order_relaxed);
+}
+
+/// @brief Attaches or detaches an optional platform-native hardware keyer driver (e.g. Win32 serial).
+/// @param driver Non-owning pointer to a `hal::KeyerDriver` implementation, or `nullptr` to detach.
+void KiloCWEngine::set_external_keyer(hal::KeyerDriver* driver) {
+    external_keyer_.store(driver, std::memory_order_release);
+    if (driver != nullptr && driver->is_open()) {
+        driver->set_wpm(tx_queue_.wpm());
+    } else if (!is_text_tx_unlocked()) {
+        tx_abort();
+    }
 }
 
 /// @brief Toggles the virtual simulated KiloCW TRS-USB keyer for testing or offline practice.
@@ -508,6 +525,9 @@ void KiloCWEngine::tx_abort() {
     tx_queue_.abort();
     sidetone_keyer_.abort();
     serial_keyer_.abort();
+    if (auto* ext = external_keyer_.load(std::memory_order_acquire); ext != nullptr && ext->is_open()) {
+        ext->abort();
+    }
     last_tx_key_down_.store(false, std::memory_order_relaxed);
 }
 
@@ -557,6 +577,9 @@ void KiloCWEngine::render_tx_audio(float* out, size_t count, int sample_rate) {
         const bool prev = last_tx_key_down_.exchange(key_down, std::memory_order_relaxed);
         if (prev != key_down) {
             serial_keyer_.set_key_down(key_down);
+            if (auto* ext = external_keyer_.load(std::memory_order_acquire); ext != nullptr && ext->is_open()) {
+                ext->set_key_down(key_down);
+            }
         }
 
         // Synthesize raised-cosine sidetone sine wave for this sub-block.

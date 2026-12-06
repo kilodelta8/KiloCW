@@ -46,7 +46,7 @@ target_include_directories(kilocw_core
 # Propagate ISO C++20 requirement to all targets linking against kilocw_core
 target_compile_features(kilocw_core PUBLIC cxx_std_20)
 
-# Enable strict warnings and Release-mode -O3 optimization for GCC and Clang toolchains
+# Enable strict warnings and Release-mode optimization for GCC, Clang, and MSVC toolchains
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(kilocw_core PRIVATE
         -Wall
@@ -55,6 +55,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         -Werror=return-type
         $<$<CONFIG:Release>:-O3>
     )
+elseif(MSVC)
+    target_compile_definitions(kilocw_core PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(kilocw_core PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/O2>)
 endif()
 
 # @target kilocw_core_tests

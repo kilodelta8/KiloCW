@@ -164,12 +164,57 @@ jobs:
             dist/*.deb
 
   # ===========================================================================
-  # Job 3: Aggregate Cross-Platform Artifacts & Publish GitHub Pre-Release
+  # Job 3: Windows 10/11 x64 Native Release Build (Win32 + Direct2D + WASAPI)
+  # ===========================================================================
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      # Fetch the tagged commit source tree onto the Windows runner
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Configure, compile, and test libkilocw_core + native KiloCW.exe in Release mode (x64)
+      - name: Build & Test KiloCW for Windows (x64)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64 `
+            -DKILOCW_BUILD_TESTS=ON `
+            -DKILOCW_BUILD_LINUX=OFF `
+            -DKILOCW_BUILD_WINDOWS=ON
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure
+
+      # Bundle portable Windows ZIP archive containing KiloCW.exe, icon, installer, license, and docs
+      - name: Package Windows Release Archive
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          $pkgDir = "dist\KiloCW-$version-windows-x64"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item "build\platform\windows\Release\KiloCW.exe" "$pkgDir\KiloCW.exe"
+          if (Test-Path "assets\KiloCW.ico") {
+            Copy-Item "assets\KiloCW.ico" "$pkgDir\KiloCW.ico"
+          }
+          Copy-Item "scripts\install-windows.ps1" "$pkgDir\install-windows.ps1"
+          Copy-Item "LICENSE" "$pkgDir\LICENSE"
+          Copy-Item "README.md" "$pkgDir\README.md"
+          Compress-Archive -Path "$pkgDir\*" -DestinationPath "dist\KiloCW-$version-windows-x64.zip" -Force
+
+      # Persist the Windows portable ZIP archive for the downstream publish-release job
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/KiloCW-${{ github.ref_name }}-windows-x64.zip
+
+  # ===========================================================================
+  # Job 4: Aggregate Cross-Platform Artifacts & Publish GitHub Pre-Release
   # ===========================================================================
   publish-release:
     name: Publish GitHub Pre-Release
-    # Wait until both macOS and Linux builds succeed before publishing
-    needs: [build-macos, build-linux]
+    # Wait until macOS, Linux, and Windows builds all succeed before publishing
+    needs: [build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
     steps:
       # Download macOS and Linux artifacts into a single flattened ./artifacts directory

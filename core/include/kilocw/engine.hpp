@@ -291,6 +291,10 @@ public:
     /// @return Error description string (empty if no error).
     std::string serial_keyer_error() const;
 
+    /// @brief Attaches or detaches an optional platform-native `hal::KeyerDriver` (e.g. Win32 OVERLAPPED serial keyer).
+    /// @param driver Non-owning pointer to a platform keyer driver, or `nullptr` to detach.
+    void set_external_keyer(hal::KeyerDriver* driver);
+
     /// @brief Returns a complete consolidated `KeyerStatus` snapshot for UI indicators and gating.
     /// @return Populated `KeyerStatus` struct.
     KeyerStatus keyer_status() const;
@@ -507,6 +511,8 @@ private:
     keyer::SidetoneKeyer sidetone_keyer_;
     /// @brief POSIX serial hardware keyer driver (KiloCW Native, WinKeyer, DTR/RTS).
     keyer::SerialKeyer serial_keyer_;
+    /// @brief Optional non-owning platform-native keyer driver (e.g. Windows Win32 OVERLAPPED COM keyer).
+    std::atomic<hal::KeyerDriver*> external_keyer_{nullptr};
 
     /// @brief Mutex serializing ADIF logbook reads, writes, and filtered exports.
     mutable std::mutex adif_mu_;

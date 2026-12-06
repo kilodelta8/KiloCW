@@ -150,7 +150,7 @@ if [[ -z "${ACTION}" ]]; then
     if [[ -t 0 ]]; then
         # Display interactive selector when stdin is attached to a terminal
         printf "\n\033[1;33m======================================================\033[0m\n"
-        printf "\033[1;36m  KiloCW v0.1.5-alpha — Linux Installer & Keyer Tool\033[0m\n"
+        printf "\033[1;36m  KiloCW v0.1.6-alpha — Linux Installer & Keyer Tool\033[0m\n"
         printf "\033[1;33m======================================================\033[0m\n"
         printf "  [1] Install / Update KiloCW Desktop App\n"
         printf "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)\n"

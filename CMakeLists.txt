@@ -17,7 +17,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 # Declare the top-level KiloCW project, version, and enabled C/C++ toolchains
-project(KiloCW VERSION 0.1.5 LANGUAGES C CXX)
+project(KiloCW VERSION 0.1.6 LANGUAGES C CXX)
 
 # Enforce strict ISO C++20 across all targets without compiler-specific extensions
 set(CMAKE_CXX_STANDARD 20)
@@ -31,6 +31,10 @@ option(KILOCW_BUILD_TESTS "Build core C++20 unit and integration tests" ON)
 # @option KILOCW_BUILD_LINUX
 #   Enable building the native Linux host executable with ALSA/PulseAudio and POSIX serial HAL (default: OFF).
 option(KILOCW_BUILD_LINUX "Build Linux native target (ALSA/PulseAudio + POSIX serial)" OFF)
+
+# @option KILOCW_BUILD_WINDOWS
+#   Enable building the native Windows 10/11 Win32 + Direct2D/Direct3D11 + WASAPI application (default: ON on WIN32).
+option(KILOCW_BUILD_WINDOWS "Build native Windows Win32/Direct2D/WASAPI desktop application" ${WIN32})
 
 # Register CTest harness when core unit/integration tests are enabled
 if(KILOCW_BUILD_TESTS)
@@ -48,4 +52,9 @@ endif()
 # Conditionally build the Linux native CLI/HAL executable on non-Apple Unix hosts
 if(UNIX AND NOT APPLE AND KILOCW_BUILD_LINUX)
     add_subdirectory(platform/linux)
+endif()
+
+# Conditionally build the native Windows 10/11 Win32 + Direct2D + WASAPI desktop application
+if(WIN32 AND KILOCW_BUILD_WINDOWS)
+    add_subdirectory(platform/windows)
 endif()
