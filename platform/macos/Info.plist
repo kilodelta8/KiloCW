@@ -14,12 +14,14 @@
     <string>KiloCW</string>
     <key>CFBundleDisplayName</key>
     <string>KiloCW</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.0.4-alpha</string>
+    <string>0.1.5-alpha</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>15</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

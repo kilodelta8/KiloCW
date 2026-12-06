@@ -160,7 +160,7 @@ if [[ -z "${ACTION}" ]]; then
     if [[ -t 0 ]]; then
         # Present interactive numbered menu when stdin is an interactive terminal
         printf "\n\033[1;33m======================================================\033[0m\n"
-        printf "\033[1;36m  KiloCW v0.0.4-alpha — macOS Installer & Keyer Tool\033[0m\n"
+        printf "\033[1;36m  KiloCW v0.1.5-alpha — macOS Installer & Keyer Tool\033[0m\n"
         printf "\033[1;33m======================================================\033[0m\n"
         printf "  [1] Install / Update KiloCW Desktop App\n"
         printf "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)\n"
@@ -330,13 +330,46 @@ install_desktop_app() {
         compile_swift_slice "${arch}" "${APP_BUNDLE}/Contents/MacOS/KiloCW"
     fi
 
-    # Stage bundle metadata (Info.plist, PkgInfo) and Metal waterfall shader source
+    # Stage bundle metadata (Info.plist, PkgInfo), Metal waterfall shader, and native AppIcon.icns
     cp "${REPO_ROOT}/platform/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
-    # Guarantee NSMicrophoneUsageDescription is present in Info.plist for macOS 15 Sequoia TCC
+    # Guarantee NSMicrophoneUsageDescription and CFBundleIconFile are set in Info.plist
     if ! /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "${APP_BUNDLE}/Contents/Info.plist" >/dev/null 2>&1; then
         /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'KiloCW requires audio input access to receive transceiver CW audio for waterfall visualization and Morse decoding.'" "${APP_BUNDLE}/Contents/Info.plist"
     fi
+    if /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "${APP_BUNDLE}/Contents/Info.plist" >/dev/null 2>&1; then
+        /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "${APP_BUNDLE}/Contents/Info.plist"
+    else
+        /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "${APP_BUNDLE}/Contents/Info.plist"
+    fi
     cp "${REPO_ROOT}/platform/macos/Shaders/Waterfall.metal" "${APP_BUNDLE}/Contents/Resources/Waterfall.metal"
+
+    # Rebuild assets/KiloCW.icns via sips + iconutil if missing or older than assets/icon.png
+    local icns_src="${REPO_ROOT}/assets/KiloCW.icns"
+    local png_master="${REPO_ROOT}/assets/icon.png"
+    if [[ -f "${png_master}" && ( ! -f "${icns_src}" || "${png_master}" -nt "${icns_src}" ) ]]; then
+        log "Compiling macOS AppIcon.icns from assets/icon.png..."
+        local tmp_iconset="${BUILD_DIR}/KiloCW.iconset"
+        rm -rf "${tmp_iconset}"
+        mkdir -p "${tmp_iconset}"
+        sips -z 16 16     "${png_master}" --out "${tmp_iconset}/icon_16x16.png" >/dev/null
+        sips -z 32 32     "${png_master}" --out "${tmp_iconset}/icon_16x16@2x.png" >/dev/null
+        sips -z 32 32     "${png_master}" --out "${tmp_iconset}/icon_32x32.png" >/dev/null
+        sips -z 64 64     "${png_master}" --out "${tmp_iconset}/icon_32x32@2x.png" >/dev/null
+        sips -z 128 128   "${png_master}" --out "${tmp_iconset}/icon_128x128.png" >/dev/null
+        sips -z 256 256   "${png_master}" --out "${tmp_iconset}/icon_128x128@2x.png" >/dev/null
+        sips -z 256 256   "${png_master}" --out "${tmp_iconset}/icon_256x256.png" >/dev/null
+        sips -z 512 512   "${png_master}" --out "${tmp_iconset}/icon_256x256@2x.png" >/dev/null
+        sips -z 512 512   "${png_master}" --out "${tmp_iconset}/icon_512x512.png" >/dev/null
+        cp "${png_master}" "${tmp_iconset}/icon_512x512@2x.png"
+        iconutil -c icns "${tmp_iconset}" -o "${icns_src}" || warn "iconutil could not regenerate ${icns_src}; using existing icon if present."
+        rm -rf "${tmp_iconset}"
+    fi
+    if [[ -f "${icns_src}" ]]; then
+        cp "${icns_src}" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+    else
+        warn "App icon not found at ${icns_src}; KiloCW.app will use the default macOS application icon."
+    fi
+
     printf "APPL????" > "${APP_BUNDLE}/Contents/PkgInfo"
 
     # 5. Strip quarantine/extended attributes, ad-hoc codesign KiloCW.app, and verify strict integrity
@@ -359,11 +392,18 @@ install_desktop_app() {
         rm -rf "${dest_app}"
         cp -R "${APP_BUNDLE}" "${dest_app}"
         xattr -cr "${dest_app}" 2>/dev/null || true
+        touch "${dest_app}"
     else
         warn "${INSTALL_DIR} requires elevated privileges; using sudo (or re-run with --user for ~/Applications)."
         sudo rm -rf "${dest_app}"
         sudo cp -R "${APP_BUNDLE}" "${dest_app}"
         sudo xattr -cr "${dest_app}" 2>/dev/null || true
+        sudo touch "${dest_app}"
+    fi
+
+    # Notify LaunchServices so Finder, Spotlight, and the macOS Dock refresh the new AppIcon immediately
+    if [[ -x "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" ]]; then
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${dest_app}" 2>/dev/null || true
     fi
 
     log "KiloCW installed successfully at ${dest_app}!"

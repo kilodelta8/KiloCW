@@ -150,7 +150,7 @@ if [[ -z "${ACTION}" ]]; then
     if [[ -t 0 ]]; then
         # Display interactive selector when stdin is attached to a terminal
         printf "\n\033[1;33m======================================================\033[0m\n"
-        printf "\033[1;36m  KiloCW v0.0.4-alpha — Linux Installer & Keyer Tool\033[0m\n"
+        printf "\033[1;36m  KiloCW v0.1.5-alpha — Linux Installer & Keyer Tool\033[0m\n"
         printf "\033[1;33m======================================================\033[0m\n"
         printf "  [1] Install / Update KiloCW Desktop App\n"
         printf "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)\n"
@@ -221,34 +221,63 @@ install_linux_app() {
         ctest --test-dir "${BUILD_DIR}" --output-on-failure
     fi
 
-    # 4. Install executable and XDG desktop entry to either user-local (~/.local) or system (/usr/local)
-    local bin_dir app_dir
+    # 4. Install executable, hicolor PNG icons, and XDG .desktop launcher (user-local or system-wide)
+    local bin_dir app_dir icon_root
+    local hicolor_src="${REPO_ROOT}/platform/linux/assets/hicolor"
+    local icon_sizes=(48x48 64x64 128x128 256x256 512x512 1024x1024 scalable)
+
     if [[ ${USER_INSTALL} -eq 1 ]]; then
         bin_dir="${HOME}/.local/bin"
         app_dir="${HOME}/.local/share/applications"
+        icon_root="${HOME}/.local/share/icons/hicolor"
         mkdir -p "${bin_dir}" "${app_dir}"
         install -m 0755 "${BUILD_DIR}/platform/linux/kilocw" "${bin_dir}/kilocw"
+
+        for sz in "${icon_sizes[@]}"; do
+            if [[ -f "${hicolor_src}/${sz}/apps/kilocw.png" ]]; then
+                mkdir -p "${icon_root}/${sz}/apps"
+                install -m 0644 "${hicolor_src}/${sz}/apps/kilocw.png" "${icon_root}/${sz}/apps/kilocw.png"
+            fi
+        done
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f -t "${icon_root}" 2>/dev/null || true
+        fi
+
         cat > "${app_dir}/kilocw.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=KiloCW
 Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
 Exec=${bin_dir}/kilocw
+Icon=kilocw
 Terminal=true
 Categories=HamRadio;AudioVideo;Utility;
 Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
 EOF
     else
         bin_dir="/usr/local/bin"
-        app_dir="/usr/local/share/applications"
+        app_dir="/usr/share/applications"
+        icon_root="/usr/share/icons/hicolor"
         ${SUDO} mkdir -p "${bin_dir}" "${app_dir}"
         ${SUDO} install -m 0755 "${BUILD_DIR}/platform/linux/kilocw" "${bin_dir}/kilocw"
+
+        for sz in "${icon_sizes[@]}"; do
+            if [[ -f "${hicolor_src}/${sz}/apps/kilocw.png" ]]; then
+                ${SUDO} mkdir -p "${icon_root}/${sz}/apps"
+                ${SUDO} install -m 0644 "${hicolor_src}/${sz}/apps/kilocw.png" "${icon_root}/${sz}/apps/kilocw.png"
+            fi
+        done
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            ${SUDO} gtk-update-icon-cache -f -t "${icon_root}" 2>/dev/null || true
+        fi
+
         ${SUDO} tee "${app_dir}/kilocw.desktop" >/dev/null <<EOF
 [Desktop Entry]
 Type=Application
 Name=KiloCW
 Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
 Exec=${bin_dir}/kilocw
+Icon=kilocw
 Terminal=true
 Categories=HamRadio;AudioVideo;Utility;
 Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
@@ -256,7 +285,8 @@ EOF
     fi
 
     log "KiloCW installed successfully to ${bin_dir}/kilocw!"
-    log "Desktop launcher created at ${app_dir}/kilocw.desktop"
+    log "Hicolor icons installed under ${icon_root}/<size>/apps/kilocw.png"
+    log "Desktop launcher created at ${app_dir}/kilocw.desktop (Icon=kilocw)"
     log "Tip: add your user to the 'dialout' group for /dev/ttyUSB* / /dev/ttyACM* serial keyer access:"
     log "  sudo usermod -aG dialout \$USER"
 }

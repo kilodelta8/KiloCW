@@ -118,10 +118,28 @@ jobs:
 
           # Build native .deb package for Ubuntu / OrdnanceOS
           DEB_ROOT="dist/deb_pkg"
-          mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/local/bin" "$DEB_ROOT/usr/local/lib"
+          mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/local/bin" "$DEB_ROOT/usr/local/lib" "$DEB_ROOT/usr/share/applications"
           # Stage native binaries into /usr/local/bin (excluding shell scripts) and libraries into /usr/local/lib
           find "$PKG_DIR" -maxdepth 1 -type f -executable ! -name "*.sh" -exec cp {} "$DEB_ROOT/usr/local/bin/" \;
           find "$PKG_DIR" -maxdepth 1 -type f \( -name "*.a" -o -name "*.so" \) -exec cp {} "$DEB_ROOT/usr/local/lib/" \;
+          # Stage multi-resolution hicolor transparent PNG icons and XDG desktop entry
+          for sz in 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
+            if [ -f "platform/linux/assets/hicolor/$sz/apps/kilocw.png" ]; then
+              mkdir -p "$DEB_ROOT/usr/share/icons/hicolor/$sz/apps"
+              cp "platform/linux/assets/hicolor/$sz/apps/kilocw.png" "$DEB_ROOT/usr/share/icons/hicolor/$sz/apps/kilocw.png"
+            fi
+          done
+          cat <<EOF > "$DEB_ROOT/usr/share/applications/kilocw.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=KiloCW
+          Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+          Exec=/usr/local/bin/kilocw
+          Icon=kilocw
+          Terminal=true
+          Categories=HamRadio;AudioVideo;Utility;
+          Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+          EOF
           # Emit Debian package metadata (convert hyphens to '~' for Debian pre-release version sorting)
           cat <<EOF > "$DEB_ROOT/DEBIAN/control"
           Package: kilocw

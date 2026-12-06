@@ -16,7 +16,7 @@
 namespace kilocw {
 
 /// @brief Semantic version string for the KiloCW core library.
-inline constexpr const char* kVersionString = "0.0.4-alpha";
+inline constexpr const char* kVersionString = "0.1.5-alpha";
 
 /// @brief Default audio sample rate in Hertz used by the RX and TX pipelines.
 inline constexpr int kDefaultSampleRate = 48000;

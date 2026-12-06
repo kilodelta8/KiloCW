@@ -17,7 +17,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 # Declare the top-level KiloCW project, version, and enabled C/C++ toolchains
-project(KiloCW VERSION 0.0.4 LANGUAGES C CXX)
+project(KiloCW VERSION 0.1.5 LANGUAGES C CXX)
 
 # Enforce strict ISO C++20 across all targets without compiler-specific extensions
 set(CMAKE_CXX_STANDARD 20)
@@ -39,6 +39,11 @@ endif()
 
 # Always build the platform-independent C++20 DSP, keyer, and ADIF core library
 add_subdirectory(core)
+
+# Conditionally expose the macOS bundle resource staging helper on Apple hosts
+if(APPLE)
+    add_subdirectory(platform/macos)
+endif()
 
 # Conditionally build the Linux native CLI/HAL executable on non-Apple Unix hosts
 if(UNIX AND NOT APPLE AND KILOCW_BUILD_LINUX)

@@ -61,3 +61,21 @@ endif()
 
 # Install the compiled `kilocw` executable into the standard binary prefix (e.g., /usr/local/bin)
 install(TARGETS kilocw RUNTIME DESTINATION bin)
+
+# Install multi-resolution hicolor transparent PNG brand icons for Ubuntu / OrdnanceOS launchers
+foreach(_icon_dir 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/hicolor/${_icon_dir}/apps/kilocw.png")
+        install(
+            FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/hicolor/${_icon_dir}/apps/kilocw.png"
+            DESTINATION "/usr/share/icons/hicolor/${_icon_dir}/apps"
+        )
+    endif()
+endforeach()
+
+# Refresh GTK icon theme cache during `cmake --install` when gtk-update-icon-cache is available
+install(CODE "
+    find_program(GTK_UPDATE_ICON_CACHE gtk-update-icon-cache)
+    if(GTK_UPDATE_ICON_CACHE)
+        execute_process(COMMAND \${GTK_UPDATE_ICON_CACHE} -f -t /usr/share/icons/hicolor RESULT_VARIABLE _rc ERROR_QUIET)
+    endif()
+")

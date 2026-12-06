@@ -4,7 +4,7 @@ NOTE: This is in alpha testing!  It's not quite ready for human or public consum
 
 **KiloCW** is a fast, ultra-lightweight (~1.8 MB), native desktop Morse code (CW) decoder, hardware/sidetone keyer, and rapid ADIF 3.1.4 QSO logger built in pure C++20 and native macOS SwiftUI + Metal (with Linux ALSA / PipeWire / PulseAudio support).
 
-![KiloCW Main Workspace](assets/MainScreen_NoActivity001.png)
+![KiloCW Main Workspace](assets/MainScreen_TestActivity002.png)
 
 ---
 
