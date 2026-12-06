@@ -8,11 +8,22 @@ import IOKit.serial
 struct SerialPortInfo: Identifiable, Hashable {
     let path: String
     let name: String
+    let usbVendorID: UInt16
+    let usbProductID: UInt16
+    let productName: String
+
     var id: String { path }
+
+    var displayLabel: String {
+        if !productName.isEmpty {
+            return "\(productName) (\(name))"
+        }
+        return name
+    }
 }
 
 enum SerialPortEnumerator {
-    /// Discovers macOS callout serial ports (`/dev/cu.*`) via IOKit with POSIX `/dev` fallback.
+    /// Discovers macOS callout serial ports (`/dev/cu.*`) along with USB VID/PID and Product Name via IOKit.
     static func listPorts() -> [SerialPortInfo] {
         var found: [SerialPortInfo] = []
         var seen = Set<String>()
@@ -37,7 +48,18 @@ enum SerialPortEnumerator {
                         if !seen.contains(cfPath) {
                             seen.insert(cfPath)
                             let short = (cfPath as NSString).lastPathComponent
-                            found.append(SerialPortInfo(path: cfPath, name: short))
+                            let vid = uint16Property(service: service, key: "idVendor") ?? 0
+                            let pid = uint16Property(service: service, key: "idProduct") ?? 0
+                            let prod = stringProperty(service: service, key: "USB Product Name")
+                                ?? stringProperty(service: service, key: "Product Name")
+                                ?? ""
+                            found.append(SerialPortInfo(
+                                path: cfPath,
+                                name: short,
+                                usbVendorID: vid,
+                                usbProductID: pid,
+                                productName: prod
+                            ))
                         }
                     }
                 }
@@ -50,17 +72,139 @@ enum SerialPortEnumerator {
                 let full = "/dev/\(entry)"
                 if !seen.contains(full) {
                     seen.insert(full)
-                    found.append(SerialPortInfo(path: full, name: entry))
+                    found.append(SerialPortInfo(
+                        path: full,
+                        name: entry,
+                        usbVendorID: 0,
+                        usbProductID: 0,
+                        productName: ""
+                    ))
                 }
             }
         }
 
-        // Prioritize USB serial adapters (ESP32-S3 / RP2040 / FTDI / CP210x / CH340)
+        // Prioritize KiloCW Keyer, then USB serial adapters
         return found.sorted { a, b in
-            let aUsb = a.name.localizedCaseInsensitiveContains("usb")
-            let bUsb = b.name.localizedCaseInsensitiveContains("usb")
+            let aKc = (a.usbVendorID == 0x1209 && a.usbProductID == 0x4B43) || a.productName.localizedCaseInsensitiveContains("kilocw")
+            let bKc = (b.usbVendorID == 0x1209 && b.usbProductID == 0x4B43) || b.productName.localizedCaseInsensitiveContains("kilocw")
+            if aKc != bKc { return aKc }
+            let aUsb = a.usbVendorID != 0 || a.name.localizedCaseInsensitiveContains("usb")
+            let bUsb = b.usbVendorID != 0 || b.name.localizedCaseInsensitiveContains("usb")
             if aUsb != bUsb { return aUsb }
             return a.name < b.name
         }
+    }
+
+    private static func uint16Property(service: io_registry_entry_t, key: String) -> UInt16? {
+        guard let prop = IORegistryEntrySearchCFProperty(
+            service,
+            kIOServicePlane,
+            key as CFString,
+            kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        ) else {
+            return nil
+        }
+        if let num = prop as? NSNumber {
+            return num.uint16Value
+        }
+        return nil
+    }
+
+    private static func stringProperty(service: io_registry_entry_t, key: String) -> String? {
+        guard let prop = IORegistryEntrySearchCFProperty(
+            service,
+            kIOServicePlane,
+            key as CFString,
+            kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        ) else {
+            return nil
+        }
+        return prop as? String
+    }
+}
+
+/// Live IOKit USB serial hot-plug monitor (notifies on arrival & removal of `/dev/cu.*` devices).
+final class SerialHotPlugMonitor {
+    private var notifyPort: IONotificationPortRef?
+    private var addedIter: io_iterator_t = 0
+    private var removedIter: io_iterator_t = 0
+    private var onChange: (() -> Void)?
+
+    func start(onChange: @escaping () -> Void) {
+        stop()
+        self.onChange = onChange
+
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        notifyPort = port
+        IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
+
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+
+        if let matchAdd: NSMutableDictionary = IOServiceMatching(kIOSerialBSDServiceValue) {
+            matchAdd[kIOSerialBSDTypeKey] = kIOSerialBSDAllTypes
+            let kr = IOServiceAddMatchingNotification(
+                port,
+                kIOFirstMatchNotification,
+                matchAdd,
+                Self.callback,
+                selfPtr,
+                &addedIter
+            )
+            if kr == KERN_SUCCESS {
+                Self.drainIterator(addedIter)
+            }
+        }
+
+        if let matchRem: NSMutableDictionary = IOServiceMatching(kIOSerialBSDServiceValue) {
+            matchRem[kIOSerialBSDTypeKey] = kIOSerialBSDAllTypes
+            let kr = IOServiceAddMatchingNotification(
+                port,
+                kIOTerminatedNotification,
+                matchRem,
+                Self.callback,
+                selfPtr,
+                &removedIter
+            )
+            if kr == KERN_SUCCESS {
+                Self.drainIterator(removedIter)
+            }
+        }
+    }
+
+    func stop() {
+        if addedIter != 0 {
+            IOObjectRelease(addedIter)
+            addedIter = 0
+        }
+        if removedIter != 0 {
+            IOObjectRelease(removedIter)
+            removedIter = 0
+        }
+        if let port = notifyPort {
+            IONotificationPortDestroy(port)
+            notifyPort = nil
+        }
+        onChange = nil
+    }
+
+    private static let callback: IOServiceMatchingCallback = { refcon, iterator in
+        SerialHotPlugMonitor.drainIterator(iterator)
+        guard let refcon = refcon else { return }
+        let monitor = Unmanaged<SerialHotPlugMonitor>.fromOpaque(refcon).takeUnretainedValue()
+        monitor.onChange?()
+    }
+
+    private static func drainIterator(_ iterator: io_iterator_t) {
+        var obj = IOIteratorNext(iterator)
+        while obj != 0 {
+            IOObjectRelease(obj)
+            obj = IOIteratorNext(iterator)
+        }
+    }
+
+    deinit {
+        stop()
     }
 }

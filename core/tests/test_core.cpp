@@ -145,6 +145,12 @@ void test_tx_fifo_and_sidetone_loopback() {
     engine.set_tx_wpm(22.0f);
     engine.set_tx_mode(kilocw::TxSendMode::SendOnEnter);
 
+    // Unlock TX via Simulated KiloCW Keyer (verifying Keyer Presence Gate!)
+    CHECK(!engine.is_text_tx_unlocked(), "Text TX must start locked when no hardware keyer is connected");
+    CHECK(engine.tx_enqueue_line("BLOCKED") == 0, "Presence gate must block TX enqueue while disconnected");
+    engine.set_simulated_kilocw_keyer(true);
+    CHECK(engine.is_text_tx_unlocked(), "Simulated KiloCW Keyer must unlock text TX");
+
     const uint64_t id1 = engine.tx_enqueue_line("TU 599");
     const uint64_t id2 = engine.tx_enqueue_line("DE W1AW K");
     CHECK(id1 > 0 && id2 > id1, "FIFO queue should assign monotonic IDs");
@@ -206,6 +212,7 @@ void test_send_as_you_type() {
     engine.set_tx_sync_to_rx(false);
     engine.set_tx_wpm(25.0f);
     engine.set_tx_mode(kilocw::TxSendMode::SendAsYouType);
+    engine.set_simulated_kilocw_keyer(true);
 
     engine.tx_append_live_char('K');
     engine.tx_append_live_char('7');
@@ -318,6 +325,140 @@ void test_c_abi_test_signal_pipeline() {
     kilocw_destroy(h);
 }
 
+void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
+    // 1. 200 Hz low-pitch decoding
+    test_adaptive_cw_decoder_wpm(20.0f, 200.0f, 0.03f);
+
+    // 2. Keyer Profile Registry matching (KiloCW Native, K1EL WinKeyer, Digirig DTR/RTS)
+    kilocw::keyer::KeyerProfileRegistry reg;
+    auto kc = reg.match_usb_device(0x1209, 0x4B43, "KiloCW Hardware Keyer", "/dev/cu.usbmodemKC1");
+    CHECK(kc.has_value() && kc->id == "kilocw_native" && kc->has_integrated_trs_audio,
+          "Registry must match proprietary KiloCW Keyer with integrated TRS audio");
+
+    auto wk = reg.match_usb_device(0x0403, 0x6001, "K1EL WinKeyer USB", "/dev/cu.usbserial-WK");
+    CHECK(wk.has_value() && wk->protocol == kilocw::KeyerProtocol::WinKeyer && wk->baud_rate == 1200,
+          "Registry must match K1EL WinKeyer at 1200 baud");
+
+    auto dr = reg.match_usb_device(0x10C4, 0xEA60, "Digirig Mobile", "/dev/cu.SLAB_USBtoUART");
+    CHECK(dr.has_value() && dr->protocol == kilocw::KeyerProtocol::SerialDtrRts && dr->use_dtr_key,
+          "Registry must match Digirig DTR/RTS keyer");
+
+    // 3. Two-color RX/TX chat transcript -> ADIF 3.1.4 <NOTES> embedding & OrdnanceOS stub
+    constexpr int sr = 48000;
+    kilocw::KiloCWEngine eng(sr);
+    eng.set_lock_frequency(200.0f);
+    CHECK(std::abs(eng.lock_frequency() - 200.0f) < 0.1f, "Lock frequency must support 200 Hz");
+
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_v002_test";
+    std::filesystem::remove_all(tmp_dir);
+    const std::string log_file = (tmp_dir / "log.adi").string();
+    eng.set_log_path(log_file);
+
+    kilocw::net::OrdnanceSyncConfig oc{};
+    oc.enabled = true;
+    oc.endpoint_url = "https://ordnance.local:8443/api/v1/cw";
+    oc.node_callsign = "KD8UFZ";
+    eng.configure_ordnance_sync(oc);
+    CHECK(eng.test_ordnance_sync_connection(), "OrdnanceOS sync stub should validate cleanly");
+
+    // Feed 200 Hz RX signal (~10s for full message), then send TX reply via simulated KiloCW keyer
+    eng.configure_test_signal(200.0f, 22.0f, "CQ DE KD8UFZ K   ");
+    eng.set_test_signal_enabled(true);
+    std::vector<float> buf(512);
+    for (int i = 0; i < 950; ++i) {
+        eng.render_tx_audio(buf.data(), buf.size(), sr);
+    }
+    eng.set_test_signal_enabled(false);
+
+    eng.set_simulated_kilocw_keyer(true);
+    eng.set_tx_sync_to_rx(false);
+    eng.set_tx_wpm(25.0f);
+    eng.tx_enqueue_line("TU 599 DE W1AW");
+    for (int i = 0; i < 550; ++i) {
+        eng.render_tx_audio(buf.data(), buf.size(), sr);
+    }
+
+    const auto chat = eng.chat_snapshot();
+    bool has_rx = false, has_tx = false;
+    for (const auto& m : chat) {
+        if (m.direction == kilocw::ChatDirection::Rx && m.text.find("KD8UFZ") != std::string::npos) has_rx = true;
+        if (m.direction == kilocw::ChatDirection::Tx && m.text.find("TU 599") != std::string::npos) has_tx = true;
+    }
+    CHECK(has_rx && has_tx, "Chat transcript must contain both RX and TX conversation turns");
+
+    kilocw::QsoRecord rec{};
+    rec.callsign = "KD8UFZ";
+    rec.freq_mhz = "7.030";
+    rec.comment = "John OH";
+    CHECK(eng.log_qso(rec), "Should commit QSO with auto-attached <NOTES> transcript");
+
+    // Verify <NOTES:len> was written to ADIF 3.1.4 file and QSO buffer boundary advanced
+    std::ifstream ifs(log_file);
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    const std::string adif = ss.str();
+    CHECK(adif.find("<NOTES:") != std::string::npos, "ADIF file must contain <NOTES:len> tag");
+    CHECK(adif.find("RX]") != std::string::npos && adif.find("TX]") != std::string::npos,
+          "ADIF <NOTES> must contain both [HH:MMZ RX] and [HH:MMZ TX] chat transcript lines");
+    CHECK(eng.active_qso_chat_notes().empty(), "Active QSO chat buffer must reset after QSO commit");
+
+    std::filesystem::remove_all(tmp_dir);
+}
+
+void test_speaker_monitor_passthrough_and_tx_automute() {
+    constexpr int sr = 48000;
+    kilocw::KiloCWEngine eng(sr);
+    eng.set_sidetone_volume(0.0f);  // isolate speaker pass-through from sidetone in this assertion
+    eng.set_speaker_monitor_volume(0.8f);
+
+    std::vector<float> rx_tone(512);
+    std::vector<float> spk_out(512);
+    constexpr double two_pi = 6.283185307179586476925286766559;
+    for (size_t i = 0; i < rx_tone.size(); ++i) {
+        rx_tone[i] = 0.5f * static_cast<float>(std::sin(two_pi * 700.0 * static_cast<double>(i) / sr));
+    }
+
+    // 1. Monitor OFF -> output must remain silent
+    eng.set_speaker_monitor_enabled(false);
+    eng.process_rx_audio(rx_tone.data(), rx_tone.size());
+    eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
+    float peak_off = 0.0f;
+    for (float s : spk_out) peak_off = std::max(peak_off, std::abs(s));
+    CHECK(peak_off < 1e-5f, "Speaker output must be silent when Speaker Monitor is OFF");
+
+    // 2. Monitor ON -> incoming RX audio plays cleanly at monitor volume (~0.5 * 0.8 = 0.4)
+    eng.set_speaker_monitor_enabled(true);
+    eng.process_rx_audio(rx_tone.data(), rx_tone.size());
+    eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
+    float peak_on = 0.0f;
+    for (float s : spk_out) peak_on = std::max(peak_on, std::abs(s));
+    CHECK(peak_on > 0.30f && peak_on <= 0.45f,
+          "Speaker Monitor ON must pass through incoming RX audio at configured volume");
+
+    // 3. Active TX transmission -> must auto-mute speaker pass-through to prevent feedback
+    eng.set_simulated_kilocw_keyer(true);
+    eng.set_tx_wpm(20.0f);
+    eng.tx_enqueue_line("CQ CQ");
+    // Render 2 blocks so 4 ms mute ramp settles completely to zero
+    eng.process_rx_audio(rx_tone.data(), rx_tone.size());
+    eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
+    eng.process_rx_audio(rx_tone.data(), rx_tone.size());
+    eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
+    CHECK(eng.is_speaker_monitor_muted_by_tx(), "Monitor must report auto-muted during active TX");
+    float peak_tx = 0.0f;
+    for (float s : spk_out) peak_tx = std::max(peak_tx, std::abs(s));
+    CHECK(peak_tx < 1e-4f, "Speaker pass-through must be muted during active TX");
+
+    // 4. After TX aborts -> pass-through automatically resumes cleanly
+    eng.tx_abort();
+    eng.process_rx_audio(rx_tone.data(), rx_tone.size());
+    eng.render_tx_audio(spk_out.data(), spk_out.size(), sr);
+    float peak_resumed = 0.0f;
+    for (float s : spk_out) peak_resumed = std::max(peak_resumed, std::abs(s));
+    CHECK(!eng.is_speaker_monitor_muted_by_tx(), "Monitor should no longer be TX-muted after TX stops");
+    CHECK(peak_resumed > 0.30f, "Speaker Monitor must resume passing RX audio once TX ends");
+}
+
 }  // namespace
 
 int main() {
@@ -334,6 +475,8 @@ int main() {
     test_send_as_you_type();
     test_adif_314_persistence_and_export();
     test_c_abi_test_signal_pipeline();
+    test_200hz_low_pitch_and_chat_adif_notes_and_registry();
+    test_speaker_monitor_passthrough_and_tx_automute();
 
     if (g_failures == 0) {
         std::cout << "[PASS] All KiloCW core tests passed!\n";

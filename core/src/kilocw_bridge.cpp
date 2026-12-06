@@ -82,7 +82,6 @@ size_t kilocw_drain_waterfall_rows(KiloCWEngineHandle* handle, float* out_bins, 
     }
     const auto rows = handle->engine->drain_waterfall_rows();
     const size_t n = std::min(rows.size(), max_rows);
-    // Keep the most recent `n` rows if more were buffered than max_rows
     const size_t start = rows.size() - n;
     for (size_t i = 0; i < n; ++i) {
         std::memcpy(out_bins + i * KILOCW_WATERFALL_BINS,
@@ -134,7 +133,13 @@ void kilocw_set_squelch_db(KiloCWEngineHandle* handle, float snr_db) {
 }
 
 float kilocw_get_squelch_db(const KiloCWEngineHandle* handle) {
-    return (handle && handle->engine) ? handle->engine->squelch_db() : 9.5f;
+    return (handle && handle->engine) ? handle->engine->squelch_db() : 14.5f;
+}
+
+void kilocw_set_operating_freq_mhz(KiloCWEngineHandle* handle, const char* freq_mhz) {
+    if (handle && handle->engine && freq_mhz) {
+        handle->engine->set_operating_freq_mhz(freq_mhz);
+    }
 }
 
 KiloCWAudioMetrics kilocw_get_audio_metrics(const KiloCWEngineHandle* handle) {
@@ -166,6 +171,48 @@ KiloCWDecoderTelemetry kilocw_get_telemetry(const KiloCWEngineHandle* handle) {
     return out;
 }
 
+// --- Ephemeral Chat Transcript ---
+
+size_t kilocw_get_chat_messages(const KiloCWEngineHandle* handle,
+                                KiloCWChatMessage* out_msgs,
+                                size_t max_msgs) {
+    if (!handle || !handle->engine || !out_msgs || max_msgs == 0) {
+        return 0;
+    }
+    const auto msgs = handle->engine->chat_snapshot();
+    const size_t n = std::min(msgs.size(), max_msgs);
+    const size_t start = msgs.size() - n;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& src = msgs[start + i];
+        out_msgs[i].id = src.id;
+        out_msgs[i].direction = static_cast<int32_t>(src.direction);
+        copy_str(src.utc_time, out_msgs[i].utc_time, sizeof(out_msgs[i].utc_time));
+        copy_str(src.freq_mhz, out_msgs[i].freq_mhz, sizeof(out_msgs[i].freq_mhz));
+        copy_str(src.band, out_msgs[i].band, sizeof(out_msgs[i].band));
+        copy_str(src.text, out_msgs[i].text, sizeof(out_msgs[i].text));
+    }
+    return n;
+}
+
+void kilocw_clear_chat(KiloCWEngineHandle* handle) {
+    if (handle && handle->engine) {
+        handle->engine->clear_chat();
+    }
+}
+
+size_t kilocw_get_active_qso_notes(const KiloCWEngineHandle* handle,
+                                   char* out_buf,
+                                   size_t buf_size) {
+    if (!handle || !handle->engine || !out_buf || buf_size == 0) {
+        return 0;
+    }
+    const std::string notes = handle->engine->active_qso_chat_notes();
+    copy_str(notes, out_buf, buf_size);
+    return std::min(notes.size(), buf_size - 1);
+}
+
+// --- TX & Keyer Registry + Presence Gate ---
+
 void kilocw_set_tx_mode(KiloCWEngineHandle* handle, int32_t mode) {
     if (handle && handle->engine) {
         handle->engine->set_tx_mode(mode == 1 ? kilocw::TxSendMode::SendAsYouType
@@ -188,6 +235,16 @@ void kilocw_set_tx_wpm(KiloCWEngineHandle* handle, float wpm) {
 
 float kilocw_get_tx_wpm(const KiloCWEngineHandle* handle) {
     return (handle && handle->engine) ? handle->engine->tx_wpm() : kilocw::kDefaultTxWpm;
+}
+
+void kilocw_set_farnsworth_wpm(KiloCWEngineHandle* handle, float eff_wpm) {
+    if (handle && handle->engine) {
+        handle->engine->set_farnsworth_wpm(eff_wpm);
+    }
+}
+
+float kilocw_get_farnsworth_wpm(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->farnsworth_wpm() : 0.0f;
 }
 
 void kilocw_set_tx_sync_to_rx(KiloCWEngineHandle* handle, bool sync) {
@@ -218,6 +275,116 @@ void kilocw_set_sidetone_volume(KiloCWEngineHandle* handle, float volume) {
 
 float kilocw_get_sidetone_volume(const KiloCWEngineHandle* handle) {
     return (handle && handle->engine) ? handle->engine->sidetone_volume() : 0.28f;
+}
+
+void kilocw_set_speaker_monitor_enabled(KiloCWEngineHandle* handle, bool enabled) {
+    if (handle && handle->engine) {
+        handle->engine->set_speaker_monitor_enabled(enabled);
+    }
+}
+
+bool kilocw_is_speaker_monitor_enabled(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->is_speaker_monitor_enabled() : false;
+}
+
+void kilocw_set_speaker_monitor_volume(KiloCWEngineHandle* handle, float volume) {
+    if (handle && handle->engine) {
+        handle->engine->set_speaker_monitor_volume(volume);
+    }
+}
+
+float kilocw_get_speaker_monitor_volume(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->speaker_monitor_volume() : 0.65f;
+}
+
+bool kilocw_is_speaker_monitor_muted_by_tx(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->is_speaker_monitor_muted_by_tx() : false;
+}
+
+void kilocw_set_keyer_presence_gate(KiloCWEngineHandle* handle, bool enabled) {
+    if (handle && handle->engine) {
+        handle->engine->set_keyer_presence_gate_enabled(enabled);
+    }
+}
+
+bool kilocw_get_keyer_presence_gate(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->keyer_presence_gate_enabled() : true;
+}
+
+bool kilocw_is_text_tx_unlocked(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->is_text_tx_unlocked() : false;
+}
+
+void kilocw_set_simulated_kilocw_keyer(KiloCWEngineHandle* handle, bool enabled) {
+    if (handle && handle->engine) {
+        handle->engine->set_simulated_kilocw_keyer(enabled);
+    }
+}
+
+bool kilocw_is_simulated_kilocw_keyer(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->is_simulated_kilocw_keyer() : false;
+}
+
+size_t kilocw_get_keyer_profiles(const KiloCWEngineHandle* handle,
+                                 KiloCWKeyerProfile* out_profiles,
+                                 size_t max_profiles) {
+    if (!handle || !handle->engine || !out_profiles || max_profiles == 0) {
+        return 0;
+    }
+    const auto& profiles = handle->engine->keyer_registry().profiles();
+    const size_t n = std::min(profiles.size(), max_profiles);
+    for (size_t i = 0; i < n; ++i) {
+        const auto& src = profiles[i];
+        copy_str(src.id, out_profiles[i].id, sizeof(out_profiles[i].id));
+        copy_str(src.display_name, out_profiles[i].display_name, sizeof(out_profiles[i].display_name));
+        out_profiles[i].protocol = static_cast<int32_t>(src.protocol);
+        out_profiles[i].baud_rate = src.baud_rate;
+        out_profiles[i].usb_vid = src.usb_vid;
+        out_profiles[i].usb_pid = src.usb_pid;
+        out_profiles[i].has_integrated_trs_audio = src.has_integrated_trs_audio;
+        copy_str(src.paired_audio_hint, out_profiles[i].paired_audio_hint, sizeof(out_profiles[i].paired_audio_hint));
+    }
+    return n;
+}
+
+bool kilocw_connect_keyer_profile(KiloCWEngineHandle* handle,
+                                  const char* device_path,
+                                  const char* profile_id) {
+    if (!handle || !handle->engine || !device_path || !profile_id) {
+        return false;
+    }
+    return handle->engine->connect_keyer_with_profile(device_path, profile_id);
+}
+
+bool kilocw_auto_connect_usb_keyer(KiloCWEngineHandle* handle,
+                                   const char* device_path,
+                                   uint16_t vid,
+                                   uint16_t pid,
+                                   const char* product_name) {
+    if (!handle || !handle->engine || !device_path) {
+        return false;
+    }
+    return handle->engine->auto_connect_usb_keyer(device_path, vid, pid, safe_str(product_name));
+}
+
+KiloCWKeyerStatus kilocw_get_keyer_status(const KiloCWEngineHandle* handle) {
+    KiloCWKeyerStatus out{};
+    if (handle && handle->engine) {
+        const auto s = handle->engine->keyer_status();
+        out.connected = s.connected;
+        out.simulated = s.simulated;
+        out.presence_gate_enabled = s.presence_gate_enabled;
+        out.text_tx_unlocked = s.text_tx_unlocked;
+        out.has_integrated_trs_audio = s.has_integrated_trs_audio;
+        out.protocol = static_cast<int32_t>(s.protocol);
+        copy_str(s.profile_id, out.profile_id, sizeof(out.profile_id));
+        copy_str(s.profile_name, out.profile_name, sizeof(out.profile_name));
+        copy_str(s.device_path, out.device_path, sizeof(out.device_path));
+        copy_str(s.firmware_banner, out.firmware_banner, sizeof(out.firmware_banner));
+        copy_str(s.paired_audio_hint, out.paired_audio_hint, sizeof(out.paired_audio_hint));
+        copy_str(s.last_error, out.last_error, sizeof(out.last_error));
+    }
+    return out;
 }
 
 uint64_t kilocw_tx_enqueue_line(KiloCWEngineHandle* handle, const char* text) {
@@ -285,6 +452,8 @@ bool kilocw_open_serial_keyer(KiloCWEngineHandle* handle,
         case 2: b = kilocw::KeyerBackend::SerialRts; break;
         case 3: b = kilocw::KeyerBackend::SerialProtocol; break;
         case 4: b = kilocw::KeyerBackend::SerialCombined; break;
+        case 5: b = kilocw::KeyerBackend::WinKeyer; break;
+        case 6: b = kilocw::KeyerBackend::KiloCwNative; break;
         default: b = kilocw::KeyerBackend::SerialCombined; break;
     }
     return handle->engine->open_serial_keyer(device_path, b);
@@ -342,6 +511,7 @@ bool kilocw_log_qso(KiloCWEngineHandle* handle, const KiloCWQsoRecord* record) {
     rec.rst_sent = safe_str(record->rst_sent);
     rec.rst_rcvd = safe_str(record->rst_rcvd);
     rec.comment = safe_str(record->comment);
+    rec.notes = safe_str(record->notes);
     return handle->engine->log_qso(rec);
 }
 
@@ -364,7 +534,6 @@ size_t kilocw_get_recent_qsos(const KiloCWEngineHandle* handle,
     }
     const auto recs = handle->engine->recent_qsos();
     const size_t n = std::min(recs.size(), max_records);
-    // Most recent first for UI display
     for (size_t i = 0; i < n; ++i) {
         const auto& src = recs[recs.size() - 1 - i];
         copy_str(src.callsign, out_records[i].callsign, sizeof(out_records[i].callsign));
@@ -377,8 +546,43 @@ size_t kilocw_get_recent_qsos(const KiloCWEngineHandle* handle,
         copy_str(src.rst_sent, out_records[i].rst_sent, sizeof(out_records[i].rst_sent));
         copy_str(src.rst_rcvd, out_records[i].rst_rcvd, sizeof(out_records[i].rst_rcvd));
         copy_str(src.comment, out_records[i].comment, sizeof(out_records[i].comment));
+        copy_str(src.notes, out_records[i].notes, sizeof(out_records[i].notes));
     }
     return n;
+}
+
+// --- OrdnanceOS Team Sync Scaffold ---
+
+void kilocw_configure_ordnance_sync(KiloCWEngineHandle* handle,
+                                    const KiloCWOrdnanceConfig* cfg) {
+    if (!handle || !handle->engine || !cfg) {
+        return;
+    }
+    kilocw::net::OrdnanceSyncConfig c{};
+    c.enabled = cfg->enabled;
+    c.endpoint_url = safe_str(cfg->endpoint_url);
+    c.node_callsign = safe_str(cfg->node_callsign);
+    c.team_channel = safe_str(cfg->team_channel);
+    handle->engine->configure_ordnance_sync(c);
+}
+
+int32_t kilocw_get_ordnance_sync_state(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? static_cast<int32_t>(handle->engine->ordnance_sync_state()) : 0;
+}
+
+size_t kilocw_get_ordnance_sync_status(const KiloCWEngineHandle* handle,
+                                       char* out_buf,
+                                       size_t buf_size) {
+    if (!handle || !handle->engine || !out_buf || buf_size == 0) {
+        return 0;
+    }
+    const std::string s = handle->engine->ordnance_sync_status_message();
+    copy_str(s, out_buf, buf_size);
+    return std::min(s.size(), buf_size - 1);
+}
+
+bool kilocw_test_ordnance_sync(KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->test_ordnance_sync_connection() : false;
 }
 
 void kilocw_derive_band(const char* freq_mhz, char* out_band, size_t out_size) {

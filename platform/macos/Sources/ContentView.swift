@@ -5,16 +5,15 @@ import AppKit
 import SwiftUI
 
 /// 3-Pane Focused Workspace:
-///   1. Top/Left: Slim Audio Bar + Interactive Metal Waterfall + RX Decoded Text Stream
-///   2. Adjacent Split (Cmd+I / Ctrl+I): TX Compose & FIFO Queue Pane
-///   3. Dedicated 3rd Pane: Rapid QSO ADIF 3.1.4 Logger
+///   1. Top/Left: Slim Audio Bar + Interactive Metal Waterfall (200-1,200 Hz) + Chat-Room RX/TX Stream
+///   2. Adjacent Split (Cmd+I / Ctrl+I): TX Compose & FIFO Queue Pane (gated by USB Keyer presence)
+///   3. Dedicated 3rd Pane: Rapid QSO ADIF 3.1.4 Logger (auto-embeds chat transcript into <NOTES>)
 struct ContentView: View {
     @ObservedObject var vm: EngineViewModel
     @State private var keyMonitor: Any? = nil
 
     var body: some View {
         VStack(spacing: 0) {
-            // Slim Audio & Control Bar
             AudioBarView(vm: vm)
 
             if !vm.audioStatusMessage.isEmpty {
@@ -33,7 +32,6 @@ struct ContentView: View {
 
             // Main 3-Pane Focused Workspace
             HStack(spacing: 8) {
-                // Pane 1 (+ optional Pane 2 adjacent split): Waterfall on top, RX (+ TX split) below
                 VStack(spacing: 8) {
                     WaterfallPanelView(vm: vm)
                         .frame(minHeight: 165, idealHeight: 205, maxHeight: 250)
@@ -52,7 +50,6 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Dedicated 3rd Pane: Rapid QSO ADIF Logger
                 QsoLoggerView(vm: vm)
                     .frame(width: 285)
             }
@@ -60,6 +57,9 @@ struct ContentView: View {
         }
         .background(Color(red: 0.035, green: 0.045, blue: 0.068))
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $vm.showSettingsSheet) {
+            SettingsView(vm: vm)
+        }
         .onAppear {
             installKeyboardMonitor()
         }
@@ -76,7 +76,15 @@ struct ContentView: View {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-            // Cmd+I or Ctrl+I: Toggle TX Compose split pane
+            // Cmd+, : Open Settings View
+            if flags == .command && event.charactersIgnoringModifiers == "," {
+                Task { @MainActor in
+                    vm.showSettingsSheet = true
+                }
+                return nil
+            }
+
+            // Cmd+I or Ctrl+I : Toggle TX Compose split pane
             if (flags == .command || flags == .control),
                event.charactersIgnoringModifiers?.lowercased() == "i" {
                 Task { @MainActor in
@@ -85,8 +93,10 @@ struct ContentView: View {
                 return nil
             }
 
-            // Esc (keyCode 53): Abort active TX if sending, or close TX pane
-            if event.keyCode == 53 {
+            // Dual-Stage Esc (keyCode 53):
+            //   1st Esc when TX compose is open -> closes TX compose box (keeps active FIFO TX running)
+            //   2nd Esc (or Esc when compose is closed & TX active) -> immediately aborts TX & flushes keyer
+            if event.keyCode == 53 && !vm.showSettingsSheet {
                 var handled = false
                 MainActor.assumeIsolated {
                     handled = vm.handleEscapeKey()
@@ -96,8 +106,8 @@ struct ContentView: View {
                 }
             }
 
-            // Left (123) / Right (124) arrows: Fine-tune waterfall +/- 5 Hz when not editing a text field
-            if flags.isEmpty && (event.keyCode == 123 || event.keyCode == 124) {
+            // Left (123) / Right (124) arrows: Fine-tune waterfall +/- 5 Hz when not editing text
+            if flags.isEmpty && (event.keyCode == 123 || event.keyCode == 124) && !vm.showSettingsSheet {
                 let firstResp = NSApp.keyWindow?.firstResponder
                 let isEditingText = (firstResp is NSTextView) || (firstResp is NSTextField)
                 if !isEditingText {

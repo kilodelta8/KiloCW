@@ -4,6 +4,9 @@
 import SwiftUI
 
 /// Adjacent Split TX Compose & Sequential FIFO Queue Pane (toggled via Cmd+I / Ctrl+I).
+/// Respects the Keyer Presence Gate: locks text entry when no supported USB keyer is connected.
+/// Dual-stage Esc: 1st Esc closes this compose box (active TX continues draining in background);
+/// 2nd Esc immediately aborts active TX & flushes hardware keyer.
 struct TxComposeView: View {
     @ObservedObject var vm: EngineViewModel
     @State private var draftText: String = ""
@@ -25,7 +28,6 @@ struct TxComposeView: View {
 
                 Spacer()
 
-                // Instant toggle: Send on Enter vs Send As You Type
                 Picker("", selection: Binding(
                     get: { vm.txMode },
                     set: { newMode in
@@ -39,10 +41,11 @@ struct TxComposeView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 162)
+                .frame(width: 156)
                 .controlSize(.small)
+                .disabled(!vm.isTextTxUnlocked)
 
-                // Close button (Esc)
+                // Close compose pane (1st Esc action — does not cancel active background TX)
                 Button(action: { _ = vm.handleEscapeKey() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
@@ -50,13 +53,63 @@ struct TxComposeView: View {
                         .padding(4)
                 }
                 .buttonStyle(.plain)
-                .help("Esc: Stop active TX, or close TX pane")
+                .help("1st Esc: Hide TX Compose (keeps active TX running) • 2nd Esc: Abort TX")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color(red: 0.10, green: 0.09, blue: 0.12))
 
-            // TX WPM Control Strip (Sync RX default or manual 5-45 WPM)
+            // Keyer Presence Gate Lockout Banner when Disconnected
+            if !vm.isTextTxUnlocked {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(.orange)
+                        Text("Manual Key Mode — Connect USB Keyer to Enable Text TX")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 1.0, green: 0.80, blue: 0.35))
+                    }
+                    Text("No verified KiloCW Keyer, K1EL WinKeyer, or USB-Serial keyer detected. Physical straight key / paddle operation assumed.")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(Color(white: 0.62))
+
+                    HStack(spacing: 8) {
+                        Button("Simulate KiloCW Keyer") {
+                            vm.setSimulatedKiloCwKeyer(true)
+                        }
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.cyan)
+                        .cornerRadius(4)
+                        .buttonStyle(.plain)
+
+                        Button("Keyer Settings…") {
+                            vm.showSettingsSheet = true
+                        }
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(Color(white: 0.78))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.08))
+                        .cornerRadius(4)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.12))
+                .overlay(
+                    Rectangle()
+                        .frame(height: 1)
+                        .foregroundColor(Color.orange.opacity(0.35)),
+                    alignment: .bottom
+                )
+            }
+
+            // TX WPM Control Strip
             HStack(spacing: 8) {
                 Button(action: { vm.setTxSyncToRx(!vm.txSyncToRx) }) {
                     HStack(spacing: 4) {
@@ -99,9 +152,11 @@ struct TxComposeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 5) {
                         if vm.txQueueItems.isEmpty {
-                            Text(vm.txMode == .sendOnEnter
-                                 ? "Type CW text below and press Enter to queue. Hit Enter again while transmitting to stack messages back-to-back."
-                                 : "Send As You Type active — characters key immediately at \(Int(vm.txWpm.rounded())) WPM.")
+                            Text(vm.isTextTxUnlocked
+                                 ? (vm.txMode == .sendOnEnter
+                                    ? "Type CW text below and press Enter to queue. Hit Enter again while transmitting to stack messages back-to-back."
+                                    : "Send As You Type active — characters key immediately at \(Int(vm.txWpm.rounded())) WPM.")
+                                 : "Connect a supported USB keyer (or toggle Simulate KiloCW Keyer) to unlock text TX queuing.")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundColor(Color(white: 0.42))
                                 .padding(10)
@@ -126,26 +181,32 @@ struct TxComposeView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // Compose Input + Quick Action Controls
+            // Compose Input (strictly locked when Keyer Presence Gate is active)
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
                     TextField(
-                        vm.txMode == .sendOnEnter ? "Compose CW message (Enter to queue)…" : "Live keying (type to transmit)…",
+                        vm.isTextTxUnlocked
+                            ? (vm.txMode == .sendOnEnter ? "Compose CW message (Enter to queue)…" : "Live keying (type to transmit)…")
+                            : "Locked — Manual Key Mode",
                         text: $draftText
                     )
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
+                    .foregroundColor(vm.isTextTxUnlocked ? .white : Color(white: 0.45))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 7)
-                    .background(Color.black.opacity(0.65))
+                    .background(Color.black.opacity(vm.isTextTxUnlocked ? 0.65 : 0.35))
                     .overlay(
                         RoundedRectangle(cornerRadius: 5)
-                            .stroke(composeFocused ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.15), lineWidth: 1.2)
+                            .stroke(composeFocused && vm.isTextTxUnlocked
+                                    ? Color(red: 1.0, green: 0.72, blue: 0.14)
+                                    : Color.white.opacity(0.12), lineWidth: 1.2)
                     )
                     .cornerRadius(5)
+                    .disabled(!vm.isTextTxUnlocked)
                     .focused($composeFocused)
                     .onSubmit {
+                        guard vm.isTextTxUnlocked else { return }
                         if vm.txMode == .sendOnEnter {
                             let line = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !line.isEmpty {
@@ -160,6 +221,10 @@ struct TxComposeView: View {
                         composeFocused = true
                     }
                     .onChange(of: draftText) { newValue in
+                        guard vm.isTextTxUnlocked else {
+                            if !newValue.isEmpty { draftText = "" }
+                            return
+                        }
                         let upper = newValue.uppercased()
                         if upper != newValue {
                             draftText = upper
@@ -177,7 +242,7 @@ struct TxComposeView: View {
 
                     if vm.isTxTransmitting {
                         Button(action: { vm.abortTx() }) {
-                            Text("STOP")
+                            Text("ABORT")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 10)
@@ -186,9 +251,10 @@ struct TxComposeView: View {
                                 .cornerRadius(5)
                         }
                         .buttonStyle(.plain)
-                        .help("Abort active transmission immediately (Esc)")
+                        .help("Abort active transmission & flush keyer buffer immediately")
                     } else if vm.txMode == .sendOnEnter {
                         Button(action: {
+                            guard vm.isTextTxUnlocked else { return }
                             let line = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !line.isEmpty {
                                 vm.enqueueTxLine(line)
@@ -198,21 +264,24 @@ struct TxComposeView: View {
                         }) {
                             Text("Queue")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(.black)
+                                .foregroundColor(vm.isTextTxUnlocked ? .black : Color(white: 0.4))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
-                                .background(Color(red: 1.0, green: 0.72, blue: 0.14))
+                                .background(vm.isTextTxUnlocked ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.08))
                                 .cornerRadius(5)
                         }
                         .buttonStyle(.plain)
+                        .disabled(!vm.isTextTxUnlocked)
                     }
                 }
 
-                // Minimal Footer + Clear History
+                // Dual-Stage Esc Hint Footer
                 HStack(spacing: 8) {
-                    Text(vm.isTxTransmitting ? "Esc: Abort TX" : "Esc: Close TX")
+                    Text(vm.isTxTransmitting
+                         ? "1st Esc: Close box (keeps TX) • 2nd Esc: Abort TX"
+                         : "Esc: Close TX compose box")
                         .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundColor(vm.isTxTransmitting ? Color.red.opacity(0.9) : Color(white: 0.45))
+                        .foregroundColor(vm.isTxTransmitting ? Color.orange : Color(white: 0.45))
 
                     Spacer()
 
@@ -231,17 +300,30 @@ struct TxComposeView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .stroke(vm.isTxTransmitting ? Color.red.opacity(0.6) : Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.35), lineWidth: 1)
+                .stroke(vm.isTxTransmitting ? Color.red.opacity(0.6) :
+                        (!vm.isTextTxUnlocked ? Color.orange.opacity(0.45) : Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.35)),
+                        lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                composeFocused = true
+            if vm.isTextTxUnlocked {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    composeFocused = true
+                }
             }
         }
         .onChange(of: vm.txFocusTrigger) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-                composeFocused = true
+            if vm.isTextTxUnlocked {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                    composeFocused = true
+                }
+            }
+        }
+        .onChange(of: vm.isTextTxUnlocked) { unlocked in
+            if unlocked {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    composeFocused = true
+                }
             }
         }
     }
@@ -279,7 +361,6 @@ private struct TxQueueRowView: View {
                 .frame(width: 72, alignment: .center)
 
             if item.state == 1 {
-                // Highlight already-keyed characters vs pending characters live
                 let sentCount = min(item.charsSent, item.text.count)
                 let sentPart = String(item.text.prefix(sentCount))
                 let remPart = String(item.text.dropFirst(sentCount))

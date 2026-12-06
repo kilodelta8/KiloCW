@@ -6,19 +6,55 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 
+enum AudioSourceClass: Int, Hashable {
+    case unknown = 0
+    case builtInTrrs = 1      // Type A: Built-in 3.5mm TRRS Headset/Line-In or Built-in Mic
+    case usbRigAudio = 2      // Type B: Generic USB Audio / Rig Soundcard (Digirig, Signalink, etc.)
+    case kiloCwHardware = 3   // Type C: Proprietary KiloCW Hardware Keyer TRS-USB Interface
+
+    var shortBadge: String {
+        switch self {
+        case .builtInTrrs: return "TYPE A • 3.5mm TRRS"
+        case .usbRigAudio: return "TYPE B • USB AUDIO"
+        case .kiloCwHardware: return "TYPE C • KILOCW TRS"
+        case .unknown: return "AUDIO INPUT"
+        }
+    }
+
+    var descriptionText: String {
+        switch self {
+        case .builtInTrrs: return "Type A — Built-in 3.5mm TRRS Line-In / Microphone"
+        case .usbRigAudio: return "Type B — Generic USB Audio / Rig Soundcard"
+        case .kiloCwHardware: return "Type C — Proprietary KiloCW Hardware Keyer TRS-USB"
+        case .unknown: return "Audio Input Device"
+        }
+    }
+}
+
 struct AudioInputDevice: Identifiable, Hashable {
     let deviceID: AudioDeviceID
     let uid: String
     let name: String
     let sampleRate: Double
+    let sourceClass: AudioSourceClass
+    let isExternalLineIn: Bool     // true for 3.5mm external mic / line-in jack
+    let isInternalLaptopMic: Bool  // true for Mac's built-in internal microphone (monitor defaults OFF)
+
     var id: AudioDeviceID { deviceID }
+
+    /// Concise badge differentiating 3.5mm external line-in vs internal laptop mic.
+    var activeBadgeLabel: String {
+        if sourceClass == .builtInTrrs {
+            return isExternalLineIn ? "TYPE A • 3.5mm LINE-IN" : "TYPE A • BUILT-IN MIC"
+        }
+        return sourceClass.shortBadge
+    }
 }
 
-/// Native macOS CoreAudio manager:
-/// - Enumerates CoreAudio input devices via AudioObjectGetPropertyData
-/// - Runs low-latency AVAudioEngine input tap feeding C++ RxPipeline
-/// - Runs real-time AVAudioSourceNode for zero-click raised-cosine TX sidetone
-///   (and clocks the built-in Test Signal generator cleanly offline)
+/// Native macOS CoreAudio manager with:
+/// - Full CoreAudio input enumeration (built-in mic, 3.5mm external line-in, USB, KiloCW TRS-USB)
+/// - Live hot-plug monitoring for USB devices, default input switches, and 3.5mm TRRS jack insertion
+/// - Low-latency AVAudioEngine input capture + AVAudioSourceNode sidetone & live speaker pass-through
 final class CoreAudioManager {
     private let outputEngine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
@@ -28,9 +64,120 @@ final class CoreAudioManager {
     private var inputRunning = false
 
     private var engineHandle: OpaquePointer?
+    private var deviceListListener: AudioObjectPropertyListenerBlock?
+    private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private var dataSourceListeners: [(AudioDeviceID, AudioObjectPropertyListenerBlock)] = []
+
+    // FourCC data source codes on macOS CoreAudio built-in inputs
+    private static let fourCCInternalMic: UInt32 = 0x696D6963  // 'imic'
+    private static let fourCCExternalMic: UInt32 = 0x656D6963  // 'emic'
+    private static let fourCCLineIn: UInt32 = 0x6C696E65       // 'line'
 
     func attach(engineHandle: OpaquePointer) {
         self.engineHandle = engineHandle
+    }
+
+    /// Registers CoreAudio listeners for USB plug/unplug, default input changes, and 3.5mm jack state changes.
+    func startDeviceChangeMonitoring(onChange: @escaping () -> Void) {
+        stopDeviceChangeMonitoring()
+
+        let devicesBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async {
+                self?.rebindBuiltInDataSourceListeners(onChange: onChange)
+                onChange()
+            }
+        }
+        var devAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &devAddr,
+            DispatchQueue.main,
+            devicesBlock
+        ) == noErr {
+            deviceListListener = devicesBlock
+        }
+
+        let defInBlock: AudioObjectPropertyListenerBlock = { _, _ in
+            DispatchQueue.main.async {
+                onChange()
+            }
+        }
+        var defInAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defInAddr,
+            DispatchQueue.main,
+            defInBlock
+        ) == noErr {
+            defaultInputListener = defInBlock
+        }
+
+        rebindBuiltInDataSourceListeners(onChange: onChange)
+    }
+
+    private func rebindBuiltInDataSourceListeners(onChange: @escaping () -> Void) {
+        // Clear previous per-device data source listeners
+        var dsAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        for (devID, block) in dataSourceListeners {
+            _ = AudioObjectRemovePropertyListenerBlock(devID, &dsAddr, DispatchQueue.main, block)
+        }
+        dataSourceListeners.removeAll()
+
+        // Attach to built-in input devices so 3.5mm TRRS jack insertion/removal triggers instant update
+        for dev in Self.listInputDevices() where dev.sourceClass == .builtInTrrs {
+            if AudioObjectHasProperty(dev.deviceID, &dsAddr) {
+                let block: AudioObjectPropertyListenerBlock = { _, _ in
+                    DispatchQueue.main.async {
+                        onChange()
+                    }
+                }
+                if AudioObjectAddPropertyListenerBlock(dev.deviceID, &dsAddr, DispatchQueue.main, block) == noErr {
+                    dataSourceListeners.append((dev.deviceID, block))
+                }
+            }
+        }
+    }
+
+    func stopDeviceChangeMonitoring() {
+        if let block = deviceListListener {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDevices,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
+            deviceListListener = nil
+        }
+        if let block = defaultInputListener {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
+            defaultInputListener = nil
+        }
+        var dsAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        for (devID, block) in dataSourceListeners {
+            _ = AudioObjectRemovePropertyListenerBlock(devID, &dsAddr, DispatchQueue.main, block)
+        }
+        dataSourceListeners.removeAll()
     }
 
     static func listInputDevices() -> [AudioInputDevice] {
@@ -66,7 +213,6 @@ final class CoreAudioManager {
 
         var results: [AudioInputDevice] = []
         for devID in deviceIDs {
-            // Check input stream channel count > 0
             var streamAddr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyStreamConfiguration,
                 mScope: kAudioDevicePropertyScopeInput,
@@ -91,12 +237,93 @@ final class CoreAudioManager {
             let inputChannels = buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
             if inputChannels == 0 { continue }
 
-            let name = getStringProperty(deviceID: devID, selector: kAudioObjectPropertyName) ?? "Audio Input \(devID)"
+            let rawName = getStringProperty(deviceID: devID, selector: kAudioObjectPropertyName) ?? "Audio Input \(devID)"
             let uid = getStringProperty(deviceID: devID, selector: kAudioDevicePropertyDeviceUID) ?? "\(devID)"
             let sr = getNominalSampleRate(deviceID: devID) ?? 48000.0
-            results.append(AudioInputDevice(deviceID: devID, uid: uid, name: name, sampleRate: sr))
+            let transport = getTransportType(deviceID: devID)
+            let dataSource = getInputDataSource(deviceID: devID)
+            let sourceClass = classifySource(name: rawName, uid: uid, transport: transport)
+
+            let lower = rawName.lowercased()
+            let isExternalJack: Bool = {
+                if sourceClass != .builtInTrrs { return false }
+                if dataSource == fourCCExternalMic || dataSource == fourCCLineIn {
+                    return true
+                }
+                return lower.contains("external") || lower.contains("line in") ||
+                    lower.contains("line-in") || lower.contains("headset") || lower.contains("trrs")
+            }()
+
+            let isInternalMic: Bool = (sourceClass == .builtInTrrs) && !isExternalJack
+
+            // Show clear label if Intel Mac switches the built-in device's data source to 3.5mm jack
+            let displayName: String
+            if isExternalJack && !lower.contains("external") && !lower.contains("line") {
+                displayName = "\(rawName) (3.5mm Line-In)"
+            } else {
+                displayName = rawName
+            }
+
+            results.append(AudioInputDevice(
+                deviceID: devID,
+                uid: uid,
+                name: displayName,
+                sampleRate: sr,
+                sourceClass: sourceClass,
+                isExternalLineIn: isExternalJack,
+                isInternalLaptopMic: isInternalMic
+            ))
         }
         return results
+    }
+
+    /// Selects the highest-priority input device automatically:
+    ///   1. Type C: Proprietary KiloCW Hardware Keyer TRS-USB
+    ///   2. Type B: Generic USB Audio / Rig Soundcard
+    ///   3. Type A: Built-in 3.5mm External Line-In / TRRS Mic (when plugged in)
+    ///   4. Type A: System Default / Built-in Mac Microphone fallback (never empty)
+    static func preferredFallbackDevice(from devices: [AudioInputDevice]) -> AudioInputDevice? {
+        if let kc = devices.first(where: { $0.sourceClass == .kiloCwHardware }) {
+            return kc
+        }
+        if let usb = devices.first(where: { $0.sourceClass == .usbRigAudio }) {
+            return usb
+        }
+        if let extJack = devices.first(where: { $0.isExternalLineIn }) {
+            return extJack
+        }
+        let defID = defaultInputDeviceID()
+        if let defDev = devices.first(where: { $0.deviceID == defID }) {
+            return defDev
+        }
+        if let builtIn = devices.first(where: { $0.sourceClass == .builtInTrrs }) {
+            return builtIn
+        }
+        return devices.first
+    }
+
+    private static func classifySource(name: String, uid: String, transport: UInt32) -> AudioSourceClass {
+        let lowerName = name.lowercased()
+        let lowerUid = uid.lowercased()
+
+        if lowerName.contains("kilocw") || lowerUid.contains("kilocw") ||
+            (lowerUid.contains("1209") && lowerUid.contains("4b43")) {
+            return .kiloCwHardware
+        }
+
+        if transport == kAudioDeviceTransportTypeUSB ||
+            lowerName.contains("usb") ||
+            lowerName.contains("digirig") ||
+            lowerName.contains("signalink") ||
+            lowerName.contains("codec") {
+            return .usbRigAudio
+        }
+
+        if transport == kAudioDeviceTransportTypeBuiltIn {
+            return .builtInTrrs
+        }
+
+        return .unknown
     }
 
     static func defaultInputDeviceID() -> AudioDeviceID {
@@ -109,6 +336,31 @@ final class CoreAudioManager {
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &devID)
         return devID
+    }
+
+    private static func getInputDataSource(deviceID: AudioDeviceID) -> UInt32 {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &addr) else { return 0 }
+        var source: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        _ = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &source)
+        return source
+    }
+
+    private static func getTransportType(deviceID: AudioDeviceID) -> UInt32 {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transport: UInt32 = kAudioDeviceTransportTypeUnknown
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        _ = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &transport)
+        return transport
     }
 
     private static func getStringProperty(deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) -> String? {
@@ -140,7 +392,6 @@ final class CoreAudioManager {
         return rate
     }
 
-    /// Starts the real-time TX sidetone output node (outputs silence when idle).
     func startOutput() -> Bool {
         if outputRunning { return true }
         guard let handle = engineHandle else { return false }
@@ -191,7 +442,6 @@ final class CoreAudioManager {
         outputRunning = false
     }
 
-    /// Starts live CoreAudio capture on the specified AudioDeviceID.
     func startInput(deviceID: AudioDeviceID) -> Result<Double, Error> {
         stopInput()
         guard let handle = engineHandle else {
@@ -210,7 +460,6 @@ final class CoreAudioManager {
                 UInt32(MemoryLayout<AudioDeviceID>.size)
             )
             if status != noErr {
-                // Fall back to default device if specific device bind fails
                 NSLog("KiloCW CoreAudio: Warning binding device %u (status=%d), using default.", deviceID, status)
             }
         }
@@ -228,7 +477,8 @@ final class CoreAudioManager {
             return .failure(NSError(domain: "KiloCW", code: -2, userInfo: [NSLocalizedDescriptionKey: "Unable to create mono PCM format"]))
         }
 
-        inputNode.installTap(onBus: 0, bufferSize: 512, format: tapFormat) { buffer, _ in
+        // Low-latency 256-sample (~5.3 ms at 48 kHz) input tap for crisp live speaker monitoring & DSP
+        inputNode.installTap(onBus: 0, bufferSize: 256, format: tapFormat) { buffer, _ in
             guard let channelData = buffer.floatChannelData else { return }
             let count = Int(buffer.frameLength)
             if count > 0 {
@@ -255,6 +505,7 @@ final class CoreAudioManager {
     }
 
     deinit {
+        stopDeviceChangeMonitoring()
         stopInput()
         stopOutput()
     }

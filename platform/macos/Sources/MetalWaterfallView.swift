@@ -14,7 +14,7 @@ private struct WaterfallUniforms {
     var minDb: Float
     var maxDb: Float
     var keyDown: Float
-    var padding: Float
+    var colorMap: Float
 }
 
 /// Interactive Metal MTKView subclass supporting Click-to-Lock, drag-to-tune,
@@ -97,6 +97,7 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
     var lockFreqHz: Float = 700.0
     var hoverFreqHz: Float?
     var keyDown: Bool = false
+    var colorMapIndex: Int = 0
 
     init?(mtkView: MTKView, buffer: WaterfallBuffer) {
         guard let device = mtkView.device ?? MTLCreateSystemDefaultDevice(),
@@ -211,12 +212,12 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
         var uniforms = WaterfallUniforms(
             headRowNorm: (Float(headRow) + 0.5) / Float(rows),
             lockNorm: lockNorm,
-            passbandHalf: 42.0 / span,
+            passbandHalf: 44.0 / span,
             hoverNorm: hoverNorm,
             minDb: -90.0,
             maxDb: -12.0,
             keyDown: keyDown ? 1.0 : 0.0,
-            padding: 0.0
+            colorMap: Float(colorMapIndex)
         )
 
         encoder.setRenderPipelineState(pipelineState)
@@ -259,6 +260,7 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
     let buffer: WaterfallBuffer
     let lockFreqHz: Float
     let keyDown: Bool
+    let colorMapIndex: Int
     @Binding var hoverFreqHz: Float?
     let onSelectFrequency: (Float) -> Void
     let onNudgeFrequency: (Float) -> Void
@@ -291,16 +293,17 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
         context.coordinator.renderer?.lockFreqHz = lockFreqHz
         context.coordinator.renderer?.hoverFreqHz = hoverFreqHz
         context.coordinator.renderer?.keyDown = keyDown
+        context.coordinator.renderer?.colorMapIndex = colorMapIndex
     }
 }
 
-/// Complete waterfall panel with frequency ruler (300 - 1200 Hz), locked frequency pill,
+/// Complete waterfall panel with frequency ruler (200 - 1200 Hz), locked frequency pill,
 /// hover tooltip, and click-to-lock / scroll-wheel interaction.
 struct WaterfallPanelView: View {
     @ObservedObject var vm: EngineViewModel
     @State private var hoverFreqHz: Float? = nil
 
-    private let tickFreqs: [Int] = [300, 450, 600, 750, 900, 1050, 1200]
+    private let tickFreqs: [Int] = [200, 400, 600, 800, 1000, 1200]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -341,6 +344,7 @@ struct WaterfallPanelView: View {
                     buffer: vm.waterfallBuffer,
                     lockFreqHz: vm.lockFreqHz,
                     keyDown: vm.isRxKeyDown,
+                    colorMapIndex: vm.waterfallColorMap.rawValue,
                     hoverFreqHz: $hoverFreqHz,
                     onSelectFrequency: { vm.setLockFrequency($0) },
                     onNudgeFrequency: { vm.nudgeLockFrequency($0) }

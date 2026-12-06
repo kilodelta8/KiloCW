@@ -21,21 +21,32 @@ enum TxModeOption: Int, CaseIterable, Identifiable {
     }
 }
 
-enum SerialBackendOption: Int, CaseIterable, Identifiable {
-    case combined = 4
-    case protocolOnly = 3
-    case dtr = 1
-    case rts = 2
+enum WaterfallColorMapOption: Int, CaseIterable, Identifiable {
+    case phosphorThermal = 0
+    case nightCyan = 1
+    case monochromeGreen = 2
+    case amberClassic = 3
 
     var id: Int { rawValue }
     var label: String {
         switch self {
-        case .combined: return "Protocol + DTR/RTS"
-        case .protocolOnly: return "115200 Protocol (ESP32/RP2040)"
-        case .dtr: return "DTR Keying"
-        case .rts: return "RTS Keying"
+        case .phosphorThermal: return "Phosphor Thermal"
+        case .nightCyan: return "Night Cyan"
+        case .monochromeGreen: return "Monochrome Green"
+        case .amberClassic: return "Amber Classic"
         }
     }
+}
+
+struct KeyerProfileModel: Identifiable, Hashable {
+    let id: String
+    let displayName: String
+    let protocolCode: Int32
+    let baudRate: Int32
+    let usbVid: UInt16
+    let usbPid: UInt16
+    let hasIntegratedTrsAudio: Bool
+    let pairedAudioHint: String
 }
 
 struct TxQueueItemModel: Identifiable, Equatable {
@@ -66,6 +77,7 @@ struct QsoRecordModel: Identifiable, Equatable {
     let rstSent: String
     let rstRcvd: String
     let comment: String
+    let notes: String
 }
 
 /// Shared waterfall ring buffer updated by the 60 Hz display tick and consumed by MetalWaterfallView.
@@ -80,7 +92,6 @@ final class WaterfallBuffer {
         guard count > 0 else { return }
         lock.lock()
         pendingRows.append(contentsOf: flatRows.prefix(count * Self.bins))
-        // Cap backlog so UI pause never stalls memory
         let maxFloats = Self.rows * Self.bins
         if pendingRows.count > maxFloats {
             pendingRows.removeFirst(pendingRows.count - maxFloats)
@@ -99,17 +110,24 @@ final class WaterfallBuffer {
 
 @MainActor
 final class EngineViewModel: ObservableObject {
-    // CoreAudio & Engine
+    // CoreAudio, IOKit Hot-Plug & Engine
     private let handle: OpaquePointer
     private let audioManager = CoreAudioManager()
+    private let serialMonitor = SerialHotPlugMonitor()
     let waterfallBuffer = WaterfallBuffer()
     private var outputAudioActive = false
 
-    // Audio Bar State
+    // Audio Bar & Smart Routing State
     @Published var inputDevices: [AudioInputDevice] = []
     @Published var selectedDeviceID: AudioDeviceID = 0
+    @Published var activeAudioSourceClass: AudioSourceClass = .builtInTrrs
+    @Published var activeAudioBadgeLabel: String = "TYPE A • BUILT-IN MIC"
     @Published var isAudioRunning: Bool = false
+    @Published var isSpeakerMonitorOn: Bool = false
+    @Published var speakerMonitorVolume: Float = 0.65
+    @Published var isSpeakerMonitorTxMuted: Bool = false
     @Published var isTestSignalOn: Bool = false
+    @Published var testSignalFreqHz: Float = 700.0
     @Published var rmsDb: Float = -96.0
     @Published var peakDb: Float = -96.0
     @Published var rmsLinear: Float = 0.0
@@ -117,41 +135,56 @@ final class EngineViewModel: ObservableObject {
     @Published var isClipping: Bool = false
     @Published var audioStatusMessage: String = ""
 
-    // Waterfall & Decoder State
+    // Waterfall & Decoder State (200 - 1,200 Hz)
     @Published var lockFreqHz: Float = 700.0
     @Published var sidetonePresetHz: Float = 700.0
+    @Published var waterfallColorMap: WaterfallColorMapOption = .phosphorThermal
     @Published var estimatedWpm: Float = 20.0
     @Published var snrDb: Float = 0.0
     @Published var squelchDb: Float = 14.5
     @Published var isRxKeyDown: Bool = false
     @Published var isSignalLocked: Bool = false
-    @Published var autoScrollRx: Bool = true
-    @Published var rxText: String = ""
+    @Published var autoScrollChat: Bool = true
 
-    // TX Compose & Keyer State
+    // Ephemeral RAM-Only Session Chat-Room Transcript
+    @Published var chatMessages: [ChatMessageModel] = []
+    @Published var chatExportToast: String = ""
+
+    // TX Compose & Keyer Presence Gate State
     @Published var isTxPaneOpen: Bool = false
     @Published var txFocusTrigger: Int = 0
     @Published var txMode: TxModeOption = .sendOnEnter
     @Published var txWpm: Float = 20.0
+    @Published var farnsworthWpm: Float = 0.0  // 0 = disabled
     @Published var txSyncToRx: Bool = true
     @Published var sidetoneVolume: Float = 0.28
     @Published var isTxTransmitting: Bool = false
     @Published var isTxKeyDown: Bool = false
     @Published var txQueueItems: [TxQueueItemModel] = []
 
-    // External Serial Keyer State
+    // Keyer Registry & Hardware Presence Gate
+    @Published var keyerProfiles: [KeyerProfileModel] = []
+    @Published var selectedKeyerProfileID: String = "kilocw_native"
     @Published var serialPorts: [SerialPortInfo] = []
     @Published var selectedSerialPort: String = ""
-    @Published var serialBackend: SerialBackendOption = .combined
-    @Published var isSerialKeyerConnected: Bool = false
+    @Published var keyerPresenceGateEnabled: Bool = true
+    @Published var isSimulatedKiloCwKeyer: Bool = false
+    @Published var isKeyerConnected: Bool = false
+    @Published var isTextTxUnlocked: Bool = false
+    @Published var keyerProfileName: String = "Manual Key Mode (No USB Keyer)"
+    @Published var keyerFirmwareBanner: String = ""
+    @Published var keyerIsKiloCwNative: Bool = false
     @Published var serialStatusMessage: String = ""
 
-    // QSO Logger State (ADIF 3.1.4)
+    // QSO Logger State (ADIF 3.1.4 + <NOTES>)
     @Published var utcDate: String = ""
     @Published var utcTime: String = ""
     @Published var qsoTimeOn: String = ""
     @Published var stickyFreqMhz: String = "7.030" {
-        didSet { updateDerivedBand() }
+        didSet {
+            updateDerivedBand()
+            stickyFreqMhz.withCString { kilocw_set_operating_freq_mhz(handle, $0) }
+        }
     }
     @Published var derivedBand: String = "40m"
     @Published var callsignInput: String = ""
@@ -164,11 +197,23 @@ final class EngineViewModel: ObservableObject {
     @Published var logFilePath: String = ""
     @Published var logToastMessage: String = ""
 
+    // Settings & OrdnanceOS Team Sync Scaffold
+    @Published var showSettingsSheet: Bool = false
+    @Published var myCallsign: String = ""
+    @Published var myGridSquare: String = ""
+    @Published var ordnanceSyncEnabled: Bool = false
+    @Published var ordnanceEndpointUrl: String = "https://ordnance.local:8443/api/v1/cw"
+    @Published var ordnanceNodeCallsign: String = ""
+    @Published var ordnanceTeamChannel: String = "CW-OPS"
+    @Published var ordnanceSyncStatus: String = "Sync disabled"
+
     // Scratch buffers reused on 60 Hz UI poll
     private var wfScratch = [Float](repeating: -100.0, count: 32 * Int(KILOCW_WATERFALL_BINS))
-    private var textScratch = [CChar](repeating: 0, count: 2048)
     private var txItemScratch = [KiloCWTxItem](repeating: KiloCWTxItem(), count: 64)
+    private var chatScratch = [KiloCWChatMessage](repeating: KiloCWChatMessage(), count: 256)
     private var fallbackTestAudioBuf = [Float](repeating: 0.0, count: 800)
+    private var previousExternalLineIn: Bool = false
+    private var previousDeviceIDs = Set<AudioDeviceID>()
 
     private var uiTimer: Timer?
     private var utcTimer: Timer?
@@ -180,26 +225,44 @@ final class EngineViewModel: ObservableObject {
         self.handle = ptr
         audioManager.attach(engineHandle: ptr)
 
+        loadPersistedSettings()
+        loadKeyerProfiles()
+
         // Default persistent ADIF 3.1.4 logbook path: ~/Documents/KiloCW/kilocw_log.adi
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents")
-        let defaultLog = docs
-            .appendingPathComponent("KiloCW", isDirectory: true)
-            .appendingPathComponent("kilocw_log.adi")
-            .path
-        self.logFilePath = defaultLog
-        _ = defaultLog.withCString { kilocw_set_log_path(handle, $0) }
+        if logFilePath.isEmpty {
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents")
+            logFilePath = docs
+                .appendingPathComponent("KiloCW", isDirectory: true)
+                .appendingPathComponent("kilocw_log.adi")
+                .path
+        }
+        _ = logFilePath.withCString { kilocw_set_log_path(handle, $0) }
+        stickyFreqMhz.withCString { kilocw_set_operating_freq_mhz(handle, $0) }
 
         refreshAudioDevices()
-        refreshSerialPorts()
+        refreshSerialPortsAndAutoProbe()
         updateDerivedBand()
         refreshUtcClock()
         reloadQsoState()
+        refreshKeyerStatus()
+        applyOrdnanceConfig()
 
-        // Start sidetone audio output immediately so TX queuing & Test Signal work out of the box
+        // Live CoreAudio & IOKit USB hot-plug listeners
+        audioManager.startDeviceChangeMonitoring { [weak self] in
+            Task { @MainActor in
+                self?.refreshAudioDevices(autoRouteKiloCw: true)
+            }
+        }
+        serialMonitor.start { [weak self] in
+            Task { @MainActor in
+                self?.handleUsbSerialHotPlug()
+            }
+        }
+
+        // Start sidetone audio output immediately (renders silence when idle)
         outputAudioActive = audioManager.startOutput()
 
-        // 60 Hz poll for waterfall rows, telemetry, RX text, and TX queue states
         uiTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.pollEngine()
@@ -209,7 +272,6 @@ final class EngineViewModel: ObservableObject {
             RunLoop.main.add(t, forMode: .common)
         }
 
-        // 1 Hz UTC clock update
         utcTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshUtcClock()
@@ -223,23 +285,198 @@ final class EngineViewModel: ObservableObject {
     deinit {
         uiTimer?.invalidate()
         utcTimer?.invalidate()
+        serialMonitor.stop()
+        audioManager.stopDeviceChangeMonitoring()
         audioManager.stopInput()
         audioManager.stopOutput()
+        // Ephemeral chat buffer is wiped strictly in RAM on destroy
+        kilocw_clear_chat(handle)
         kilocw_destroy(handle)
     }
 
-    // MARK: - Audio & Test Signal
+    // MARK: - Settings Persistence (Station / Audio / Keyer / OrdnanceOS — NEVER Chat Logs)
 
-    func refreshAudioDevices() {
+    private func loadPersistedSettings() {
+        let d = UserDefaults.standard
+        if d.object(forKey: "kilocw.defaultSidetoneHz") != nil {
+            let hz = d.float(forKey: "kilocw.defaultSidetoneHz")
+            sidetonePresetHz = min(max(hz, KILOCW_WATERFALL_MIN_HZ), KILOCW_WATERFALL_MAX_HZ)
+            lockFreqHz = sidetonePresetHz
+            kilocw_set_lock_frequency(handle, lockFreqHz)
+            kilocw_set_sidetone_frequency(handle, lockFreqHz)
+        }
+        if d.object(forKey: "kilocw.squelchDb") != nil {
+            squelchDb = d.float(forKey: "kilocw.squelchDb")
+            kilocw_set_squelch_db(handle, squelchDb)
+        }
+        if let cm = WaterfallColorMapOption(rawValue: d.integer(forKey: "kilocw.colorMap")) {
+            waterfallColorMap = cm
+        }
+        if d.object(forKey: "kilocw.presenceGate") != nil {
+            keyerPresenceGateEnabled = d.bool(forKey: "kilocw.presenceGate")
+            kilocw_set_keyer_presence_gate(handle, keyerPresenceGateEnabled)
+        }
+        if d.object(forKey: "kilocw.farnsworthWpm") != nil {
+            farnsworthWpm = d.float(forKey: "kilocw.farnsworthWpm")
+            kilocw_set_farnsworth_wpm(handle, farnsworthWpm)
+        }
+        if let call = d.string(forKey: "kilocw.myCallsign") { myCallsign = call }
+        if let grid = d.string(forKey: "kilocw.myGridSquare") { myGridSquare = grid }
+        if let path = d.string(forKey: "kilocw.logPath"), !path.isEmpty { logFilePath = path }
+        ordnanceSyncEnabled = d.bool(forKey: "kilocw.ordnance.enabled")
+        if let ep = d.string(forKey: "kilocw.ordnance.endpoint"), !ep.isEmpty { ordnanceEndpointUrl = ep }
+        if let node = d.string(forKey: "kilocw.ordnance.nodeCall") { ordnanceNodeCallsign = node }
+        if let ch = d.string(forKey: "kilocw.ordnance.channel"), !ch.isEmpty { ordnanceTeamChannel = ch }
+    }
+
+    func saveSettings() {
+        let d = UserDefaults.standard
+        d.set(sidetonePresetHz, forKey: "kilocw.defaultSidetoneHz")
+        d.set(squelchDb, forKey: "kilocw.squelchDb")
+        d.set(waterfallColorMap.rawValue, forKey: "kilocw.colorMap")
+        d.set(keyerPresenceGateEnabled, forKey: "kilocw.presenceGate")
+        d.set(farnsworthWpm, forKey: "kilocw.farnsworthWpm")
+        d.set(myCallsign.uppercased(), forKey: "kilocw.myCallsign")
+        d.set(myGridSquare.uppercased(), forKey: "kilocw.myGridSquare")
+        d.set(logFilePath, forKey: "kilocw.logPath")
+        d.set(ordnanceSyncEnabled, forKey: "kilocw.ordnance.enabled")
+        d.set(ordnanceEndpointUrl, forKey: "kilocw.ordnance.endpoint")
+        d.set(ordnanceNodeCallsign.uppercased(), forKey: "kilocw.ordnance.nodeCall")
+        d.set(ordnanceTeamChannel, forKey: "kilocw.ordnance.channel")
+
+        kilocw_set_keyer_presence_gate(handle, keyerPresenceGateEnabled)
+        kilocw_set_farnsworth_wpm(handle, farnsworthWpm)
+        if !logFilePath.isEmpty {
+            _ = logFilePath.withCString { kilocw_set_log_path(handle, $0) }
+            reloadQsoState()
+        }
+        applyOrdnanceConfig()
+        refreshKeyerStatus()
+    }
+
+    func applyOrdnanceConfig() {
+        var cfg = KiloCWOrdnanceConfig()
+        cfg.enabled = ordnanceSyncEnabled
+        writeCString(ordnanceEndpointUrl, to: &cfg.endpoint_url)
+        writeCString(ordnanceNodeCallsign.isEmpty ? myCallsign : ordnanceNodeCallsign, to: &cfg.node_callsign)
+        writeCString(ordnanceTeamChannel, to: &cfg.team_channel)
+        kilocw_configure_ordnance_sync(handle, &cfg)
+        refreshOrdnanceStatus()
+    }
+
+    func testOrdnanceSync() {
+        applyOrdnanceConfig()
+        _ = kilocw_test_ordnance_sync(handle)
+        refreshOrdnanceStatus()
+    }
+
+    private func refreshOrdnanceStatus() {
+        var buf = [CChar](repeating: 0, count: 256)
+        _ = kilocw_get_ordnance_sync_status(handle, &buf, buf.count)
+        ordnanceSyncStatus = String(cString: buf)
+    }
+
+    // MARK: - Smart Audio Detection, Built-In Fallback & Speaker Monitor (Type A / B / C)
+
+    func refreshAudioDevices(autoRouteKiloCw: Bool = true) {
         let devs = CoreAudioManager.listInputDevices()
+        let newIDs = Set(devs.map(\.deviceID))
+        let newlyArrivedIDs = newIDs.subtracting(previousDeviceIDs)
+        let hadDevicesBefore = !previousDeviceIDs.isEmpty
+        previousDeviceIDs = newIDs
         inputDevices = devs
-        if selectedDeviceID == 0 || !devs.contains(where: { $0.deviceID == selectedDeviceID }) {
-            let defID = CoreAudioManager.defaultInputDeviceID()
-            if devs.contains(where: { $0.deviceID == defID }) {
-                selectedDeviceID = defID
+
+        guard !devs.isEmpty else {
+            selectedDeviceID = 0
+            activeAudioSourceClass = .unknown
+            activeAudioBadgeLabel = "NO INPUT"
+            return
+        }
+
+        // 1. Type C auto-routing: if proprietary KiloCW TRS-USB audio codec is present, switch automatically
+        if autoRouteKiloCw, let kcAudio = devs.first(where: { $0.sourceClass == .kiloCwHardware }) {
+            if selectedDeviceID != kcAudio.deviceID {
+                selectAudioDevice(kcAudio.deviceID, applyMonitorDefault: true)
             } else {
-                selectedDeviceID = devs.first?.deviceID ?? 0
+                updateActiveAudioMetadata(for: kcAudio)
             }
+            return
+        }
+
+        // 2. If a brand-new USB audio or 3.5mm External Line-In device just hot-plugged, switch to it
+        if hadDevicesBefore {
+            if let hotPlugged = devs.first(where: {
+                newlyArrivedIDs.contains($0.deviceID) &&
+                    ($0.sourceClass == .usbRigAudio || $0.isExternalLineIn)
+            }) {
+                selectAudioDevice(hotPlugged.deviceID, applyMonitorDefault: true)
+                return
+            }
+        }
+
+        // 3. If current selection is missing (e.g. USB unplugged or initial startup), fall back cleanly:
+        //    USB -> 3.5mm External Line-In -> Built-in Mac Microphone (never empty or disabled!)
+        if selectedDeviceID == 0 || !devs.contains(where: { $0.deviceID == selectedDeviceID }) {
+            if let fallback = CoreAudioManager.preferredFallbackDevice(from: devs) {
+                selectAudioDevice(fallback.deviceID, applyMonitorDefault: true)
+            }
+            return
+        }
+
+        // 4. Current device still present: detect 3.5mm TRRS jack insertion/removal on same built-in device
+        if let cur = devs.first(where: { $0.deviceID == selectedDeviceID }) {
+            let jackChanged = (cur.isExternalLineIn != previousExternalLineIn)
+            updateActiveAudioMetadata(for: cur)
+            if jackChanged {
+                applyDefaultMonitorPolicy(for: cur)
+            }
+        }
+    }
+
+    private func updateActiveAudioMetadata(for dev: AudioInputDevice) {
+        previousExternalLineIn = dev.isExternalLineIn
+        if isSimulatedKiloCwKeyer {
+            activeAudioSourceClass = .kiloCwHardware
+            activeAudioBadgeLabel = AudioSourceClass.kiloCwHardware.shortBadge
+        } else {
+            activeAudioSourceClass = dev.sourceClass
+            activeAudioBadgeLabel = dev.activeBadgeLabel
+        }
+    }
+
+    /// Smart Speaker Monitor default policy:
+    /// - Internal laptop microphone -> defaults OFF (prevents acoustic room feedback; user can still override)
+    /// - 3.5mm external line-in / external mic, USB rig audio, or KiloCW TRS-USB -> defaults ON
+    private func applyDefaultMonitorPolicy(for dev: AudioInputDevice) {
+        let shouldMonitor = !dev.isInternalLaptopMic
+        setSpeakerMonitorEnabled(shouldMonitor)
+    }
+
+    func setSpeakerMonitorEnabled(_ enabled: Bool) {
+        isSpeakerMonitorOn = enabled
+        kilocw_set_speaker_monitor_enabled(handle, enabled)
+        if enabled && !outputAudioActive {
+            outputAudioActive = audioManager.startOutput()
+        }
+    }
+
+    func toggleSpeakerMonitor() {
+        setSpeakerMonitorEnabled(!isSpeakerMonitorOn)
+    }
+
+    func setSpeakerMonitorVolume(_ vol: Float) {
+        let clamped = min(max(vol, 0.0), 1.0)
+        speakerMonitorVolume = clamped
+        kilocw_set_speaker_monitor_volume(handle, clamped)
+    }
+
+    func bindPairedAudioInput(hint: String) {
+        guard !hint.isEmpty else { return }
+        refreshAudioDevices(autoRouteKiloCw: false)
+        if let matched = inputDevices.first(where: {
+            $0.name.localizedCaseInsensitiveContains(hint) || $0.uid.localizedCaseInsensitiveContains(hint)
+        }) {
+            selectAudioDevice(matched.deviceID, applyMonitorDefault: true)
         }
     }
 
@@ -252,6 +489,12 @@ final class EngineViewModel: ObservableObject {
             if isTestSignalOn {
                 setTestSignal(false)
             }
+            if selectedDeviceID == 0 {
+                refreshAudioDevices(autoRouteKiloCw: true)
+            }
+            if isSpeakerMonitorOn && !outputAudioActive {
+                outputAudioActive = audioManager.startOutput()
+            }
             switch audioManager.startInput(deviceID: selectedDeviceID) {
             case .success:
                 isAudioRunning = true
@@ -263,8 +506,14 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    func selectAudioDevice(_ devID: AudioDeviceID) {
+    func selectAudioDevice(_ devID: AudioDeviceID, applyMonitorDefault: Bool = true) {
         selectedDeviceID = devID
+        if let dev = inputDevices.first(where: { $0.deviceID == devID }) {
+            updateActiveAudioMetadata(for: dev)
+            if applyMonitorDefault {
+                applyDefaultMonitorPolicy(for: dev)
+            }
+        }
         if isAudioRunning {
             audioManager.stopInput()
             switch audioManager.startInput(deviceID: devID) {
@@ -278,8 +527,13 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Built-in Test Signal (700 Hz or 200 Hz offline verification)
+
     func setTestSignal(_ enabled: Bool) {
         isTestSignalOn = enabled
+        if enabled {
+            configureTestSignalPitch(testSignalFreqHz)
+        }
         kilocw_set_test_signal_enabled(handle, enabled)
         if enabled && !outputAudioActive {
             outputAudioActive = audioManager.startOutput()
@@ -290,7 +544,14 @@ final class EngineViewModel: ObservableObject {
         setTestSignal(!isTestSignalOn)
     }
 
-    // MARK: - Waterfall & Decoder Control
+    func configureTestSignalPitch(_ hz: Float) {
+        testSignalFreqHz = min(max(hz, KILOCW_WATERFALL_MIN_HZ), KILOCW_WATERFALL_MAX_HZ)
+        "CQ CQ DE KD8UFZ KD8UFZ K   ".withCString { msg in
+            kilocw_configure_test_signal(handle, testSignalFreqHz, 20.0, msg)
+        }
+    }
+
+    // MARK: - Waterfall & Decoder Control (200 - 1,200 Hz)
 
     func setLockFrequency(_ hz: Float) {
         let clamped = min(max(hz, KILOCW_WATERFALL_MIN_HZ), KILOCW_WATERFALL_MAX_HZ)
@@ -315,32 +576,53 @@ final class EngineViewModel: ObservableObject {
         kilocw_set_squelch_db(handle, db)
     }
 
-    func clearRxText() {
-        kilocw_clear_rx(handle)
-        rxText = ""
+    func clearChat() {
+        kilocw_clear_chat(handle)
+        chatMessages = []
     }
 
-    // MARK: - TX Compose & Hardware Keyer
+    func exportChatPdf() {
+        if let msg = PdfTranscriptExporter.export(
+            messages: chatMessages,
+            recentQsos: recentQsos,
+            utcDate: utcDate,
+            stationCallsign: myCallsign,
+            gridSquare: myGridSquare,
+            freqMhz: stickyFreqMhz,
+            band: derivedBand,
+            lockHz: lockFreqHz
+        ) {
+            chatExportToast = msg
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                if self?.chatExportToast == msg {
+                    self?.chatExportToast = ""
+                }
+            }
+        }
+    }
+
+    // MARK: - TX Compose, Keyer Presence Gate & Dual-Stage Esc
 
     func toggleTxPane() {
         isTxPaneOpen.toggle()
-        if isTxPaneOpen {
+        if isTxPaneOpen && isTextTxUnlocked {
             txFocusTrigger += 1
         }
     }
 
-    func openTxPane() {
-        isTxPaneOpen = true
-        txFocusTrigger += 1
-    }
-
+    /// Dual-stage Esc behavior:
+    ///   - Stage 1 (when TX compose pane is open): immediately closes/hides the TX pane
+    ///     and returns focus to the main window while allowing any active FIFO TX to continue draining.
+    ///   - Stage 2 (when TX compose pane is already closed and TX is active): immediately halts/aborts
+    ///     all active transmission, flushes remaining FIFO queue, and sends key-up / buffer-clear to keyer.
     func handleEscapeKey() -> Bool {
-        if isTxTransmitting {
-            abortTx()
-            return true
-        }
         if isTxPaneOpen {
             isTxPaneOpen = false
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            return true
+        }
+        if isTxTransmitting {
+            abortTx()
             return true
         }
         return false
@@ -373,6 +655,7 @@ final class EngineViewModel: ObservableObject {
     }
 
     func enqueueTxLine(_ text: String) {
+        guard isTextTxUnlocked else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if !outputAudioActive {
@@ -383,6 +666,7 @@ final class EngineViewModel: ObservableObject {
     }
 
     func sendLiveTxChar(_ ch: Character) {
+        guard isTextTxUnlocked else { return }
         guard let ascii = ch.asciiValue else { return }
         if !outputAudioActive {
             outputAudioActive = audioManager.startOutput()
@@ -401,36 +685,150 @@ final class EngineViewModel: ObservableObject {
         refreshTxQueueSnapshot()
     }
 
-    // MARK: - External USB Serial Keyer
+    // MARK: - Keyer Device Registry, USB Hot-Plug & Simulated Keyer
 
-    func refreshSerialPorts() {
+    private func loadKeyerProfiles() {
+        var raw = [KiloCWKeyerProfile](repeating: KiloCWKeyerProfile(), count: 16)
+        let n = Int(kilocw_get_keyer_profiles(handle, &raw, raw.count))
+        var list: [KeyerProfileModel] = []
+        for i in 0..<n {
+            let p = raw[i]
+            list.append(KeyerProfileModel(
+                id: readCString(p.id),
+                displayName: readCString(p.display_name),
+                protocolCode: p.protocol,
+                baudRate: p.baud_rate,
+                usbVid: p.usb_vid,
+                usbPid: p.usb_pid,
+                hasIntegratedTrsAudio: p.has_integrated_trs_audio,
+                pairedAudioHint: readCString(p.paired_audio_hint)
+            ))
+        }
+        keyerProfiles = list
+    }
+
+    func setSimulatedKiloCwKeyer(_ enabled: Bool) {
+        isSimulatedKiloCwKeyer = enabled
+        kilocw_set_simulated_kilocw_keyer(handle, enabled)
+        refreshKeyerStatus()
+        if enabled {
+            activeAudioSourceClass = .kiloCwHardware
+            activeAudioBadgeLabel = AudioSourceClass.kiloCwHardware.shortBadge
+            serialStatusMessage = "KiloCW Keyer: Connected (Simulated)"
+        } else {
+            refreshAudioDevices(autoRouteKiloCw: true)
+            serialStatusMessage = isKeyerConnected ? serialStatusMessage : "Manual Key Mode"
+        }
+    }
+
+    func toggleSimulatedKiloCwKeyer() {
+        setSimulatedKiloCwKeyer(!isSimulatedKiloCwKeyer)
+    }
+
+    func setKeyerPresenceGate(_ enabled: Bool) {
+        keyerPresenceGateEnabled = enabled
+        kilocw_set_keyer_presence_gate(handle, enabled)
+        saveSettings()
+    }
+
+    func refreshSerialPortsAndAutoProbe() {
         serialPorts = SerialPortEnumerator.listPorts()
         if selectedSerialPort.isEmpty || !serialPorts.contains(where: { $0.path == selectedSerialPort }) {
             selectedSerialPort = serialPorts.first?.path ?? ""
         }
+
+        // Auto-probe connected USB devices against Keyer Registry (prioritizes KiloCW Hardware Keyer)
+        if !kilocw_is_serial_keyer_open(handle) {
+            for port in serialPorts where port.usbVendorID != 0 || port.productName.localizedCaseInsensitiveContains("kilocw") {
+                let ok = port.path.withCString { pathPtr in
+                    port.productName.withCString { prodPtr in
+                        kilocw_auto_connect_usb_keyer(handle, pathPtr, port.usbVendorID, port.usbProductID, prodPtr)
+                    }
+                }
+                if ok {
+                    selectedSerialPort = port.path
+                    refreshKeyerStatus()
+                    if keyerIsKiloCwNative {
+                        refreshAudioDevices(autoRouteKiloCw: true)
+                    } else if let hint = keyerProfiles.first(where: { $0.id == selectedKeyerProfileID })?.pairedAudioHint {
+                        bindPairedAudioInput(hint: hint)
+                    }
+                    break
+                }
+            }
+        }
+        refreshKeyerStatus()
     }
 
-    func toggleSerialKeyer() {
-        if isSerialKeyerConnected {
-            kilocw_close_serial_keyer(handle)
-            isSerialKeyerConnected = false
-            serialStatusMessage = "Disconnected"
-        } else {
-            guard !selectedSerialPort.isEmpty else {
-                serialStatusMessage = "No serial port selected"
+    private func handleUsbSerialHotPlug() {
+        let currentPorts = SerialPortEnumerator.listPorts()
+        serialPorts = currentPorts
+
+        // If active serial port was unplugged, cleanly disconnect & engage presence gate
+        if kilocw_is_serial_keyer_open(handle) {
+            let status = kilocw_get_keyer_status(handle)
+            let activePath = readCString(status.device_path)
+            if !activePath.isEmpty && !currentPorts.contains(where: { $0.path == activePath }) {
+                kilocw_close_serial_keyer(handle)
+                serialStatusMessage = "USB Keyer unplugged — Manual Key Mode"
+                refreshKeyerStatus()
+                refreshAudioDevices(autoRouteKiloCw: true)
                 return
             }
-            let ok = selectedSerialPort.withCString {
-                kilocw_open_serial_keyer(handle, $0, Int32(serialBackend.rawValue))
+        }
+
+        refreshSerialPortsAndAutoProbe()
+    }
+
+    func toggleConnectSelectedKeyer() {
+        if kilocw_is_serial_keyer_open(handle) {
+            kilocw_close_serial_keyer(handle)
+            serialStatusMessage = "Disconnected"
+            refreshKeyerStatus()
+            refreshAudioDevices(autoRouteKiloCw: true)
+            return
+        }
+
+        guard !selectedSerialPort.isEmpty else {
+            serialStatusMessage = "No /dev/cu.* port selected"
+            return
+        }
+
+        let ok = selectedSerialPort.withCString { pathPtr in
+            selectedKeyerProfileID.withCString { profPtr in
+                kilocw_connect_keyer_profile(handle, pathPtr, profPtr)
             }
-            isSerialKeyerConnected = ok
-            if ok {
-                serialStatusMessage = "Connected (\(URL(fileURLWithPath: selectedSerialPort).lastPathComponent))"
-            } else {
-                var errBuf = [CChar](repeating: 0, count: 256)
-                _ = kilocw_get_serial_keyer_error(handle, &errBuf, errBuf.count)
-                serialStatusMessage = String(cString: errBuf)
+        }
+        refreshKeyerStatus()
+        if ok {
+            serialStatusMessage = "Connected: \(keyerProfileName)"
+            if keyerIsKiloCwNative {
+                refreshAudioDevices(autoRouteKiloCw: true)
+            } else if let prof = keyerProfiles.first(where: { $0.id == selectedKeyerProfileID }) {
+                bindPairedAudioInput(hint: prof.pairedAudioHint)
             }
+        } else {
+            var errBuf = [CChar](repeating: 0, count: 256)
+            _ = kilocw_get_serial_keyer_error(handle, &errBuf, errBuf.count)
+            serialStatusMessage = String(cString: errBuf)
+        }
+    }
+
+    private func refreshKeyerStatus() {
+        let st = kilocw_get_keyer_status(handle)
+        isKeyerConnected = st.connected
+        isSimulatedKiloCwKeyer = st.simulated
+        keyerPresenceGateEnabled = st.presence_gate_enabled
+        isTextTxUnlocked = st.text_tx_unlocked
+        keyerProfileName = readCString(st.profile_name)
+        keyerFirmwareBanner = readCString(st.firmware_banner)
+        keyerIsKiloCwNative = (st.protocol == 1 || st.protocol == 4)
+        let pid = readCString(st.profile_id)
+        if !pid.isEmpty {
+            selectedKeyerProfileID = pid
+        }
+        if keyerIsKiloCwNative && st.connected {
+            activeAudioSourceClass = .kiloCwHardware
         }
     }
 
@@ -461,7 +859,7 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    // MARK: - ADIF 3.1.4 QSO Logging & Export
+    // MARK: - ADIF 3.1.4 QSO Logging & Export (auto-attaches chat transcript to <NOTES>)
 
     func onCallsignEdited(_ newValue: String) {
         let upper = newValue.uppercased()
@@ -491,6 +889,7 @@ final class EngineViewModel: ObservableObject {
         writeCString(rstSentInput.isEmpty ? "599" : rstSentInput, to: &rec.rst_sent)
         writeCString(rstRcvdInput.isEmpty ? "599" : rstRcvdInput, to: &rec.rst_rcvd)
         writeCString(notesInput.trimmingCharacters(in: .whitespacesAndNewlines), to: &rec.comment)
+        // Leave rec.notes empty so core engine automatically embeds the active RX/TX chat transcript into ADIF <NOTES>
 
         if kilocw_log_qso(handle, &rec) {
             callsignInput = ""
@@ -499,8 +898,9 @@ final class EngineViewModel: ObservableObject {
             rstSentInput = "599"
             qsoTimeOn = ""
             reloadQsoState()
+            refreshOrdnanceStatus()
             qsoFocusCallsignTrigger += 1
-            showLogToast("Logged \(call) (\(derivedBand.isEmpty ? stickyFreqMhz : derivedBand) CW)")
+            showLogToast("Logged \(call) + transcript (<NOTES>)")
         } else {
             showLogToast("Failed writing ADIF log")
         }
@@ -562,7 +962,8 @@ final class EngineViewModel: ObservableObject {
                 mode: readCString(r.mode),
                 rstSent: readCString(r.rst_sent),
                 rstRcvd: readCString(r.rst_rcvd),
-                comment: readCString(r.comment)
+                comment: readCString(r.comment),
+                notes: readCString(r.notes)
             ))
         }
         recentQsos = list
@@ -571,28 +972,34 @@ final class EngineViewModel: ObservableObject {
     // MARK: - 60 Hz Engine Poll
 
     private func pollEngine() {
-        // Fallback driver if host has no audio output device (e.g., headless CI Mac)
         if !outputAudioActive && (isTestSignalOn || isTxTransmitting) {
             kilocw_render_tx_audio(handle, &fallbackTestAudioBuf, fallbackTestAudioBuf.count, 48000)
         }
 
-        // Drain waterfall rows for Metal GPU texture upload
         let wfCount = Int(kilocw_drain_waterfall_rows(handle, &wfScratch, 32))
         if wfCount > 0 {
             waterfallBuffer.push(flatRows: wfScratch, count: wfCount)
         }
 
-        // Drain decoded RX text
-        let textLen = Int(kilocw_drain_rx_text(handle, &textScratch, textScratch.count))
-        if textLen > 0 {
-            let chunk = String(cString: textScratch)
-            rxText.append(chunk)
-            if rxText.count > 16000 {
-                rxText.removeFirst(rxText.count - 12000)
-            }
+        // Update ephemeral chat-room messages
+        let chatCount = Int(kilocw_get_chat_messages(handle, &chatScratch, chatScratch.count))
+        var nextChat: [ChatMessageModel] = []
+        nextChat.reserveCapacity(chatCount)
+        for i in 0..<chatCount {
+            let m = chatScratch[i]
+            nextChat.append(ChatMessageModel(
+                id: m.id,
+                isTx: m.direction == 1,
+                utcTime: readCString(m.utc_time),
+                freqMhz: readCString(m.freq_mhz),
+                band: readCString(m.band),
+                text: readCString(m.text)
+            ))
+        }
+        if nextChat != chatMessages {
+            chatMessages = nextChat
         }
 
-        // Update audio metering
         let m = kilocw_get_audio_metrics(handle)
         rmsDb = m.rms_db
         peakDb = m.peak_db
@@ -600,16 +1007,15 @@ final class EngineViewModel: ObservableObject {
         peakLinear = m.peak
         isClipping = m.clipping
 
-        // Update decoder telemetry
         let t = kilocw_get_telemetry(handle)
         estimatedWpm = t.estimated_wpm
         snrDb = t.snr_db
         isRxKeyDown = t.key_down
         isSignalLocked = t.signal_locked
 
-        // Update TX state
         isTxTransmitting = kilocw_tx_is_transmitting(handle)
         isTxKeyDown = kilocw_tx_is_key_down(handle)
+        isSpeakerMonitorTxMuted = kilocw_is_speaker_monitor_muted_by_tx(handle)
         if txSyncToRx {
             txWpm = kilocw_get_tx_wpm(handle)
         }

@@ -36,6 +36,7 @@ public:
     static std::string derive_band_from_freq_str(const std::string& freq_mhz_str);
     static std::string format_header();
     static std::string format_field(const std::string& tag, const std::string& value);
+    static std::string format_multiline_field(const std::string& tag, const std::string& value);
     static std::string format_record(const QsoRecord& rec);
     static std::vector<QsoRecord> parse_adif_content(const std::string& content);
 

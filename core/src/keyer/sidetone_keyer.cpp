@@ -32,7 +32,7 @@ void SidetoneKeyer::abort() {
 }
 
 void SidetoneKeyer::set_frequency_hz(float freq_hz) {
-    freq_hz_.store(std::clamp(freq_hz, 250.0f, 1500.0f), std::memory_order_relaxed);
+    freq_hz_.store(std::clamp(freq_hz, 200.0f, 1500.0f), std::memory_order_relaxed);
 }
 
 void SidetoneKeyer::set_volume(float volume) {

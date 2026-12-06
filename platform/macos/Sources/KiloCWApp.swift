@@ -24,22 +24,28 @@ struct KiloCWApp: App {
     var body: some Scene {
         WindowGroup("KiloCW") {
             ContentView(vm: vm)
-                .frame(minWidth: 960, minHeight: 580)
+                .frame(minWidth: 1080, minHeight: 600)
         }
-        .defaultSize(width: 1180, height: 700)
+        .defaultSize(width: 1280, height: 720)
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    vm.showSettingsSheet = true
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+            }
             CommandMenu("CW") {
                 Button("Toggle TX Compose") {
                     vm.toggleTxPane()
                 }
                 .keyboardShortcut("i", modifiers: [.command])
 
-                Button("Abort Transmission") {
+                Button("Abort Active Transmission") {
                     vm.abortTx()
                 }
-                .keyboardShortcut(.escape, modifiers: [])
+                .keyboardShortcut(".", modifiers: [.command])
 
                 Divider()
 
@@ -64,6 +70,18 @@ struct KiloCWApp: App {
                     vm.toggleTestSignal()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+
+                Button("Toggle Simulated KiloCW Keyer") {
+                    vm.toggleSimulatedKiloCwKeyer()
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Export Session Transcript (PDF)…") {
+                    vm.exportChatPdf()
+                }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
 
                 Button("Export ADIF 3.1.4…") {
                     vm.exportAdifPanel()

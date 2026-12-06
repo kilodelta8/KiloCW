@@ -3,16 +3,26 @@
 
 import SwiftUI
 
-/// Slim top audio & hardware control bar designed for dim shack / portable CW operations.
+/// Slim top audio, smart source classification (Type A/B/C), 200-750 Hz sidetone snap,
+/// keyer hardware status badge, and Settings trigger bar.
 struct AudioBarView: View {
     @ObservedObject var vm: EngineViewModel
     @State private var showKeyerPopover = false
 
-    private let sidetonePresets: [Float] = [600, 650, 700, 750]
+    private let sidetonePresets: [Float] = [200, 300, 400, 500, 600, 650, 700, 750]
+
+    private var sourceBadgeColor: Color {
+        switch vm.activeAudioSourceClass {
+        case .kiloCwHardware: return Color(red: 0.22, green: 0.90, blue: 0.55)
+        case .usbRigAudio: return Color.cyan
+        case .builtInTrrs: return Color(red: 1.0, green: 0.72, blue: 0.14)
+        case .unknown: return Color(white: 0.55)
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            // Brand mark
+        HStack(spacing: 8) {
+            // Brand mark + live RX/TX LED
             HStack(spacing: 5) {
                 Circle()
                     .fill(vm.isTxKeyDown ? Color.red : (vm.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14)))
@@ -21,11 +31,10 @@ struct AudioBarView: View {
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
             }
-            .padding(.trailing, 2)
 
             Divider().frame(height: 18)
 
-            // Native CoreAudio input device dropdown
+            // Native CoreAudio input device dropdown + Smart Source Type A/B/C badge
             Picker("", selection: Binding(
                 get: { vm.selectedDeviceID },
                 set: { vm.selectAudioDevice($0) }
@@ -39,57 +48,128 @@ struct AudioBarView: View {
                 }
             }
             .labelsHidden()
-            .frame(maxWidth: 195)
+            .frame(maxWidth: 150)
             .controlSize(.small)
+
+            Text(vm.activeAudioBadgeLabel)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundColor(sourceBadgeColor)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(sourceBadgeColor.opacity(0.14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(sourceBadgeColor.opacity(0.4), lineWidth: 1)
+                )
+                .cornerRadius(4)
+                .help(vm.activeAudioSourceClass.descriptionText)
 
             // Start / Stop audio capture
             Button(action: { vm.toggleAudioInput() }) {
                 HStack(spacing: 4) {
                     Image(systemName: vm.isAudioRunning ? "stop.fill" : "waveform")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                     Text(vm.isAudioRunning ? "Stop" : "Start")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 }
                 .foregroundColor(vm.isAudioRunning ? .black : .white)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(vm.isAudioRunning ? Color(red: 0.22, green: 0.85, blue: 0.45) : Color.white.opacity(0.12))
                 .cornerRadius(4)
             }
             .buttonStyle(.plain)
 
-            // Real-time Peak / RMS Level Meter + CLIP LED
-            AudioLevelMeterView(rmsDb: vm.rmsDb, peakDb: vm.peakDb, clipping: vm.isClipping)
-                .frame(width: 112, height: 18)
-
-            // Subtle built-in Test Signal toggle
-            Button(action: { vm.toggleTestSignal() }) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(vm.isTestSignalOn ? Color(red: 0.15, green: 0.85, blue: 0.95) : Color(white: 0.4))
-                        .frame(width: 6, height: 6)
-                    Text("Test Signal")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            // Live Speaker Monitor Pass-Through Toggle (ON/OFF/TX MUTE) + Volume Slider
+            HStack(spacing: 5) {
+                Button(action: { vm.toggleSpeakerMonitor() }) {
+                    HStack(spacing: 3) {
+                        Image(systemName: vm.isSpeakerMonitorTxMuted
+                              ? "speaker.slash.fill"
+                              : (vm.isSpeakerMonitorOn ? "speaker.wave.2.fill" : "speaker.slash"))
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text(vm.isSpeakerMonitorTxMuted
+                             ? "TX MUTE"
+                             : (vm.isSpeakerMonitorOn ? "Mon ON" : "Mon OFF"))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    }
+                    .foregroundColor(vm.isSpeakerMonitorTxMuted
+                                     ? .black
+                                     : (vm.isSpeakerMonitorOn ? Color.black : Color(white: 0.68)))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(vm.isSpeakerMonitorTxMuted
+                                ? Color.orange
+                                : (vm.isSpeakerMonitorOn ? Color.cyan : Color.white.opacity(0.08)))
+                    .cornerRadius(4)
                 }
-                .foregroundColor(vm.isTestSignalOn ? Color(red: 0.65, green: 0.95, blue: 1.0) : Color(white: 0.68))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(vm.isTestSignalOn ? Color(red: 0.08, green: 0.25, blue: 0.34) : Color.white.opacity(0.06))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(vm.isTestSignalOn ? Color.cyan.opacity(0.6) : Color.white.opacity(0.08), lineWidth: 1)
+                .buttonStyle(.plain)
+                .help("Live incoming RX audio pass-through to Mac speakers (auto-mutes during active TX; defaults OFF on internal laptop mic)")
+
+                Slider(
+                    value: Binding(
+                        get: { Double(vm.speakerMonitorVolume) },
+                        set: { vm.setSpeakerMonitorVolume(Float($0)) }
+                    ),
+                    in: 0.0...1.0
                 )
-                .cornerRadius(4)
+                .frame(width: 54)
+                .controlSize(.mini)
+                .disabled(!vm.isSpeakerMonitorOn)
+                .help("Speaker Monitor pass-through volume (\(Int(vm.speakerMonitorVolume * 100))%)")
             }
-            .buttonStyle(.plain)
-            .help("Feed simulated 700 Hz CW signal (CQ CQ DE KD8UFZ K) + band noise into DSP")
+
+            // Peak / RMS Level Meter + CLIP LED
+            AudioLevelMeterView(rmsDb: vm.rmsDb, peakDb: vm.peakDb, clipping: vm.isClipping)
+                .frame(width: 84, height: 18)
+
+            // Offline Test Signal toggle + quick 700/200 Hz pitch switch
+            HStack(spacing: 3) {
+                Button(action: { vm.toggleTestSignal() }) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(vm.isTestSignalOn ? Color(red: 0.15, green: 0.85, blue: 0.95) : Color(white: 0.4))
+                            .frame(width: 6, height: 6)
+                        Text("Test \(Int(vm.testSignalFreqHz))Hz")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    }
+                    .foregroundColor(vm.isTestSignalOn ? Color(red: 0.65, green: 0.95, blue: 1.0) : Color(white: 0.68))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(vm.isTestSignalOn ? Color(red: 0.08, green: 0.25, blue: 0.34) : Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(vm.isTestSignalOn ? Color.cyan.opacity(0.6) : Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    .cornerRadius(4)
+                }
+                .buttonStyle(.plain)
+                .help("Toggle simulated CW test signal (CQ CQ DE KD8UFZ K)")
+
+                // Quick 200 Hz / 700 Hz test pitch flip
+                Button(action: {
+                    let nextHz: Float = (vm.testSignalFreqHz < 400.0) ? 700.0 : 200.0
+                    vm.configureTestSignalPitch(nextHz)
+                    vm.snapToSidetonePreset(nextHz)
+                }) {
+                    Text(vm.testSignalFreqHz < 400.0 ? "→700" : "→200")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color(white: 0.62))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.05))
+                        .cornerRadius(3)
+                }
+                .buttonStyle(.plain)
+                .help("Flip Test Signal & lock reticle between 200 Hz and 700 Hz")
+            }
 
             Divider().frame(height: 18)
 
-            // Sidetone Offset / One-Click Snap Selector (600, 650, 700, 750 Hz)
+            // Sidetone Offset / One-Click Snap Selector (200 Hz – 750 Hz)
             HStack(spacing: 4) {
                 Text("PITCH")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .foregroundColor(Color(white: 0.52))
 
                 Picker("", selection: $vm.sidetonePresetHz) {
@@ -98,39 +178,64 @@ struct AudioBarView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 78)
+                .frame(width: 74)
                 .controlSize(.small)
 
                 Button(action: { vm.snapToSidetonePreset() }) {
                     Text("Snap")
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(.black)
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 4)
                         .background(Color(red: 1.0, green: 0.72, blue: 0.14))
                         .cornerRadius(4)
                 }
                 .buttonStyle(.plain)
-                .help("Snap waterfall reticle & bandpass filter directly to transceiver sidetone pitch")
+                .help("Snap waterfall reticle & bandpass filter to selected pitch (200–750 Hz)")
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            // Hardware Keyer Popover Button (Built-in Sidetone + External USB Serial)
+            // Background TX Active Warning Pill (visible after 1st Esc closes TX compose while still sending)
+            if vm.isTxTransmitting && !vm.isTxPaneOpen {
+                Button(action: { vm.abortTx() }) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 6, height: 6)
+                        Text("TX ACTIVE • Esc Abort")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Color.red)
+                    .cornerRadius(4)
+                }
+                .buttonStyle(.plain)
+                .help("Active FIFO transmission draining in background — press Esc to abort immediately")
+            }
+
+            // Live Keyer Hardware Status Badge & Registry Popover
             Button(action: {
-                vm.refreshSerialPorts()
+                vm.refreshSerialPortsAndAutoProbe()
                 showKeyerPopover.toggle()
             }) {
-                HStack(spacing: 4) {
-                    Image(systemName: vm.isSerialKeyerConnected ? "cable.connector.horizontal" : "speaker.wave.2.fill")
-                        .font(.system(size: 10))
-                    Text(vm.isSerialKeyerConnected ? "USB Keyer" : "Sidetone")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(vm.isKeyerConnected ? Color.green : Color(white: 0.45))
+                        .frame(width: 6, height: 6)
+                    Text(keyerBadgeLabel)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 }
-                .foregroundColor(vm.isSerialKeyerConnected ? Color.green : Color(white: 0.8))
+                .foregroundColor(vm.isKeyerConnected ? Color(red: 0.30, green: 0.95, blue: 0.55) : Color(white: 0.72))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.white.opacity(0.08))
+                .background(vm.isKeyerConnected ? Color.green.opacity(0.16) : Color.white.opacity(0.07))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(vm.isKeyerConnected ? Color.green.opacity(0.45) : Color.white.opacity(0.1), lineWidth: 1)
+                )
                 .cornerRadius(4)
             }
             .buttonStyle(.plain)
@@ -138,26 +243,44 @@ struct AudioBarView: View {
                 KeyerSettingsPopover(vm: vm)
             }
 
-            // TX Compose Split Toggle (Cmd+I / Ctrl+I)
+            // TX Compose Split Toggle (Cmd+I / Ctrl+I) — shows lock icon when Keyer Presence Gate is engaged
             Button(action: { vm.toggleTxPane() }) {
                 HStack(spacing: 4) {
+                    if !vm.isTextTxUnlocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9))
+                    }
                     Text("TX")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     Text("⌘I")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(vm.isTxPaneOpen ? .black.opacity(0.7) : Color(white: 0.6))
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundColor(vm.isTxPaneOpen ? .black.opacity(0.7) : Color(white: 0.55))
                 }
-                .foregroundColor(vm.isTxPaneOpen ? .black : Color(red: 1.0, green: 0.72, blue: 0.14))
-                .padding(.horizontal, 9)
+                .foregroundColor(vm.isTxPaneOpen ? .black : (vm.isTextTxUnlocked ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(white: 0.55)))
+                .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(vm.isTxPaneOpen ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.08))
                 .cornerRadius(4)
             }
             .buttonStyle(.plain)
-            .help("Toggle TX Compose & FIFO Queue pane (Cmd+I / Ctrl+I)")
+            .help(vm.isTextTxUnlocked
+                  ? "Toggle TX Compose & FIFO Queue pane (Cmd+I / Ctrl+I)"
+                  : "Manual Key Mode — Connect USB Keyer to unlock Text TX")
+
+            // Settings Button (Cmd+,)
+            Button(action: { vm.showSettingsSheet = true }) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(white: 0.72))
+                    .padding(5)
+                    .background(Color.white.opacity(0.07))
+                    .cornerRadius(4)
+            }
+            .buttonStyle(.plain)
+            .help("Settings & OrdnanceOS Team Sync (⌘,)")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(Color(red: 0.065, green: 0.085, blue: 0.12))
         .overlay(
             Rectangle()
@@ -165,6 +288,16 @@ struct AudioBarView: View {
                 .foregroundColor(Color.white.opacity(0.08)),
             alignment: .bottom
         )
+    }
+
+    private var keyerBadgeLabel: String {
+        if vm.isSimulatedKiloCwKeyer {
+            return "KiloCW Keyer: Connected (Sim)"
+        }
+        if vm.isKeyerConnected {
+            return vm.keyerIsKiloCwNative ? "KiloCW Keyer: Connected" : "USB Keyer: Connected"
+        }
+        return "Manual Key Mode"
     }
 }
 
@@ -174,13 +307,12 @@ private struct AudioLevelMeterView: View {
     let clipping: Bool
 
     private func dbToNorm(_ db: Float) -> CGFloat {
-        // Map [-60 dBFS, 0 dBFS] -> [0, 1]
         let clamped = min(max(db, -60.0), 0.0)
         return CGFloat((clamped + 60.0) / 60.0)
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             GeometryReader { geo in
                 let w = geo.size.width
                 let rmsW = w * dbToNorm(rmsDb)
@@ -190,7 +322,6 @@ private struct AudioLevelMeterView: View {
                     RoundedRectangle(cornerRadius: 3)
                         .fill(Color.black.opacity(0.65))
 
-                    // RMS bar gradient
                     RoundedRectangle(cornerRadius: 2)
                         .fill(
                             LinearGradient(
@@ -201,7 +332,6 @@ private struct AudioLevelMeterView: View {
                         )
                         .frame(width: max(0, rmsW))
 
-                    // Peak hold marker
                     if peakDb > -58.0 {
                         Rectangle()
                             .fill(peakDb > -3.0 ? Color.red : Color.white)
@@ -217,9 +347,9 @@ private struct AudioLevelMeterView: View {
             .frame(height: 10)
 
             Text("CLIP")
-                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
                 .foregroundColor(clipping ? .white : Color(white: 0.35))
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 3)
                 .padding(.vertical, 2)
                 .background(clipping ? Color.red : Color.white.opacity(0.05))
                 .cornerRadius(3)
@@ -232,89 +362,122 @@ private struct KeyerSettingsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("KEYER HARDWARE ABSTRACTION")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
+            HStack {
+                Text("KEYER DEVICE REGISTRY")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
+                Spacer()
+                Text(vm.isKeyerConnected ? "VERIFIED" : "MANUAL")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(vm.isKeyerConnected ? .green : .orange)
+            }
 
-            // Built-in Audio Sidetone
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Built-in Audio Sidetone")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Text("ACTIVE")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            // Active status summary
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.keyerProfileName)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                if !vm.keyerFirmwareBanner.isEmpty {
+                    Text("Handshake: \(vm.keyerFirmwareBanner)")
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.green)
                 }
-                HStack {
-                    Text("Level")
-                        .font(.system(size: 11, design: .monospaced))
+                Text("Audio Path: \(vm.activeAudioSourceClass.descriptionText)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.black.opacity(0.25))
+            .cornerRadius(5)
+
+            // Offline Simulated KiloCW Hardware Keyer Toggle (for verifying Presence Gate & Type C)
+            Toggle(isOn: Binding(
+                get: { vm.isSimulatedKiloCwKeyer },
+                set: { vm.setSimulatedKiloCwKeyer($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Simulate KiloCW USB Keyer (Offline Test)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text("Unlocks Text TX & activates Type C TRS-USB audio badge")
+                        .font(.system(size: 9.5))
                         .foregroundColor(.secondary)
-                    Slider(
-                        value: Binding(
-                            get: { Double(vm.sidetoneVolume) },
-                            set: { vm.setSidetoneVolume(Float($0)) }
-                        ),
-                        in: 0.0...0.8
-                    )
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            Divider()
+
+            // Built-in Audio Sidetone Monitor Level
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Sidetone Monitor")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer()
                     Text("\(Int(vm.sidetoneVolume * 100))%")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .frame(width: 34, alignment: .trailing)
                 }
+                Slider(
+                    value: Binding(
+                        get: { Double(vm.sidetoneVolume) },
+                        set: { vm.setSidetoneVolume(Float($0)) }
+                    ),
+                    in: 0.0...0.8
+                )
             }
 
             Divider()
 
-            // External USB Serial Straight-Key Controller (ESP32-S3 / RP2040 / YouKits HB-1B Mk3)
+            // Physical USB Keyer Profile & Port Selector
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("External USB Straight-Key")
-                        .font(.system(size: 12, weight: .semibold))
+                    Text("Physical USB Keyer")
+                        .font(.system(size: 11.5, weight: .semibold))
                     Spacer()
-                    Button(action: { vm.refreshSerialPorts() }) {
+                    Button(action: { vm.refreshSerialPortsAndAutoProbe() }) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11))
                     }
                     .buttonStyle(.plain)
-                    .help("Rescan /dev/cu.* serial ports")
+                    .help("Rescan IOKit USB serial ports & auto-probe registry")
                 }
+
+                Picker("Profile", selection: $vm.selectedKeyerProfileID) {
+                    ForEach(vm.keyerProfiles) { prof in
+                        Text(prof.displayName).tag(prof.id)
+                    }
+                }
+                .controlSize(.small)
 
                 Picker("Port", selection: $vm.selectedSerialPort) {
                     if vm.serialPorts.isEmpty {
                         Text("No /dev/cu.* ports found").tag("")
                     } else {
                         ForEach(vm.serialPorts) { p in
-                            Text(p.name).tag(p.path)
+                            Text(p.displayLabel).tag(p.path)
                         }
                     }
                 }
                 .controlSize(.small)
 
-                Picker("Mode", selection: $vm.serialBackend) {
-                    ForEach(SerialBackendOption.allCases) { opt in
-                        Text(opt.label).tag(opt)
-                    }
-                }
-                .controlSize(.small)
-
                 HStack {
-                    Button(vm.isSerialKeyerConnected ? "Disconnect" : "Connect (115200)") {
-                        vm.toggleSerialKeyer()
+                    Button(vm.isKeyerConnected && !vm.isSimulatedKiloCwKeyer ? "Disconnect" : "Connect & Verify") {
+                        vm.toggleConnectSelectedKeyer()
                     }
                     .controlSize(.small)
-                    .disabled(!vm.isSerialKeyerConnected && vm.selectedSerialPort.isEmpty)
+                    .disabled(!(vm.isKeyerConnected && !vm.isSimulatedKiloCwKeyer) && vm.selectedSerialPort.isEmpty)
 
                     Spacer()
                     if !vm.serialStatusMessage.isEmpty {
                         Text(vm.serialStatusMessage)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(vm.isSerialKeyerConnected ? .green : .orange)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundColor(vm.isKeyerConnected ? .green : .orange)
                             .lineLimit(1)
                     }
                 }
             }
         }
         .padding(14)
-        .frame(width: 310)
+        .frame(width: 350)
     }
 }

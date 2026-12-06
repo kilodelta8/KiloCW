@@ -57,9 +57,9 @@ void RxPipeline::reconfigure_filters() {
     decim_lp1_.configure_lowpass(sr, lpf_cutoff, 0.5411961f);
     decim_lp2_.configure_lowpass(sr, lpf_cutoff, 1.3065630f);
 
-    // Narrow 3-stage cascaded bandpass around lock_freq_hz_ (~70 Hz net -3 dB BW,
-    // >45 dB adjacent-channel rejection at 250 Hz offset, fast enough for 45 WPM).
-    const float q = std::clamp(lock_freq_hz_ / 115.0f, 3.0f, 12.0f);
+    // Narrow 3-stage cascaded bandpass around lock_freq_hz_ (200-1200 Hz support;
+    // Q >= 2.2 keeps ~90 Hz bandwidth even down at 200 Hz while rejecting adjacent signals).
+    const float q = std::clamp(lock_freq_hz_ / 110.0f, 2.2f, 12.0f);
     bp1_.configure_bandpass(sr, lock_freq_hz_, q);
     bp2_.configure_bandpass(sr, lock_freq_hz_, q);
     bp3_.configure_bandpass(sr, lock_freq_hz_, q);

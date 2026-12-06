@@ -26,13 +26,15 @@ void handle_sigint(int) {
 }
 
 void print_usage(const char* argv0) {
-    std::cout << "KiloCW Linux Native Host (libkilocw_core C++20)\n"
+    std::cout << "KiloCW v" << kilocw::kVersionString << " Linux Native Host (libkilocw_core C++20)\n"
               << "Usage: " << argv0 << " [options]\n"
-              << "  --test-signal        Enable built-in 700 Hz CW test generator\n"
-              << "  --freq <Hz>          Lock audio pitch (300-1200 Hz, default 700)\n"
+              << "  --test-signal        Enable built-in CW test generator (matches --freq)\n"
+              << "  --sim-keyer          Simulate proprietary KiloCW Hardware Keyer (unlocks Text TX)\n"
+              << "  --freq <Hz>          Lock audio pitch (200-1200 Hz, default 700)\n"
               << "  --backend <pulse|alsa> Audio backend (default pulse/PipeWire, fallback alsa)\n"
               << "  --device <name>      Audio input device ID\n"
               << "  --serial <path>      External USB keyer (/dev/ttyUSB0 or /dev/ttyACM0)\n"
+              << "  --keyer-profile <id> Keyer registry profile (kilocw_native, k1el_winkeyer_ftdi, digirig_dtr_rts, generic_dtr_rts)\n"
               << "  --list-devices       List detected audio and serial devices\n"
               << "  --help               Show this help\n";
 }
@@ -40,16 +42,20 @@ void print_usage(const char* argv0) {
 
 int main(int argc, char** argv) {
     bool test_signal = false;
+    bool sim_keyer = false;
     bool list_only = false;
     float lock_hz = kilocw::kDefaultSidetoneHz;
     std::string backend = "pulse";
     std::string audio_dev = "default";
     std::string serial_path;
+    std::string keyer_profile = "kilocw_native";
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--test-signal") {
             test_signal = true;
+        } else if (arg == "--sim-keyer") {
+            sim_keyer = true;
         } else if (arg == "--list-devices") {
             list_only = true;
         } else if (arg == "--freq" && i + 1 < argc) {
@@ -60,6 +66,8 @@ int main(int argc, char** argv) {
             audio_dev = argv[++i];
         } else if (arg == "--serial" && i + 1 < argc) {
             serial_path = argv[++i];
+        } else if (arg == "--keyer-profile" && i + 1 < argc) {
+            keyer_profile = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             return 0;
@@ -98,14 +106,22 @@ int main(int argc, char** argv) {
         engine.set_log_path(log_path.string());
     }
 
-    if (!serial_path.empty()) {
-        if (engine.open_serial_keyer(serial_path, kilocw::KeyerBackend::SerialCombined)) {
-            std::cout << "[KiloCW] Serial keyer connected: " << serial_path << "\n";
+    if (sim_keyer) {
+        engine.set_simulated_kilocw_keyer(true);
+        std::cout << "[KiloCW] Simulated KiloCW Keyer enabled (Text TX unlocked)\n";
+    } else if (!serial_path.empty()) {
+        if (engine.connect_keyer_with_profile(serial_path, keyer_profile)) {
+            std::cout << "[KiloCW] Hardware keyer verified: " << engine.keyer_status().profile_name
+                      << " on " << serial_path << "\n";
         } else {
-            std::cerr << "[KiloCW] Serial keyer error: " << engine.serial_keyer_error() << "\n";
+            std::cerr << "[KiloCW] Keyer handshake failed (" << engine.serial_keyer_error()
+                      << ") — Manual Key Mode active\n";
         }
     }
 
+    if (test_signal) {
+        engine.configure_test_signal(lock_hz, 20.0f, "CQ CQ DE KD8UFZ KD8UFZ K   ");
+    }
     engine.set_test_signal_enabled(test_signal);
 
     const bool out_ok = audio->start_output(kilocw::kDefaultSampleRate,

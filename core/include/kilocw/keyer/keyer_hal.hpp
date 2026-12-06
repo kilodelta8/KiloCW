@@ -17,6 +17,10 @@ struct AudioDeviceInfo {
     std::string name;
     int default_sample_rate = kDefaultSampleRate;
     bool is_default = false;
+    AudioSourceType source_type = AudioSourceType::Unknown;
+    uint16_t usb_vid = 0;
+    uint16_t usb_pid = 0;
+    std::string transport_label;
 };
 
 // Abstract Audio Hardware Abstraction Layer (implemented per-platform:

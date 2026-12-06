@@ -20,7 +20,8 @@ AlsaAudioHAL::~AlsaAudioHAL() {
 
 std::vector<hal::AudioDeviceInfo> AlsaAudioHAL::list_input_devices() const {
     std::vector<hal::AudioDeviceInfo> devices;
-    devices.push_back({"default", "ALSA Default Capture", kDefaultSampleRate, true});
+    devices.push_back({"default", "ALSA Default Capture", kDefaultSampleRate, true,
+                       AudioSourceType::BuiltInTrrs, 0, 0, "Type A — Onboard 3.5mm TRRS"});
 
 #if defined(KILOCW_HAS_ALSA)
     void** hints = nullptr;
@@ -38,7 +39,16 @@ std::vector<hal::AudioDeviceInfo> AlsaAudioHAL::list_input_devices() const {
                     if (nl != std::string::npos) d = d.substr(0, nl);
                     label += " — " + d;
                 }
-                devices.push_back({name, label, kDefaultSampleRate, false});
+                AudioSourceType src_type = AudioSourceType::BuiltInTrrs;
+                std::string transport = "Type A — 3.5mm TRRS";
+                if (label.find("KiloCW") != std::string::npos || label.find("kilocw") != std::string::npos) {
+                    src_type = AudioSourceType::KiloCwHardware;
+                    transport = "Type C — KiloCW TRS-USB";
+                } else if (label.find("USB") != std::string::npos || label.find("usb") != std::string::npos) {
+                    src_type = AudioSourceType::UsbAudio;
+                    transport = "Type B — USB Rig Audio";
+                }
+                devices.push_back({name, label, kDefaultSampleRate, false, src_type, 0, 0, transport});
             }
             if (name) std::free(name);
             if (desc) std::free(desc);

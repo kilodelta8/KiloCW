@@ -10,9 +10,12 @@ add_library(kilocw_core STATIC
     src/dsp/test_signal.cpp
     src/dsp/rx_pipeline.cpp
     src/adif/adif_logger.cpp
+    src/chat/chat_transcript.cpp
+    src/keyer/keyer_registry.cpp
     src/keyer/tx_queue.cpp
     src/keyer/sidetone_keyer.cpp
     src/keyer/serial_keyer.cpp
+    src/net/ordnance_sync.cpp
     src/engine.cpp
     src/kilocw_bridge.cpp
 )

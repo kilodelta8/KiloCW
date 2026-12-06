@@ -19,7 +19,8 @@ PulseAudioHAL::~PulseAudioHAL() {
 }
 
 std::vector<hal::AudioDeviceInfo> PulseAudioHAL::list_input_devices() const {
-    return {{"default", "PulseAudio / PipeWire Default Input", kDefaultSampleRate, true}};
+    return {{"default", "PulseAudio / PipeWire Default Input", kDefaultSampleRate, true,
+             AudioSourceType::BuiltInTrrs, 0, 0, "PulseAudio / PipeWire"}};
 }
 
 bool PulseAudioHAL::start_input(const std::string& device_id, int sample_rate, InputCallback cb) {

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -26,6 +27,14 @@ public:
 
     void set_wpm(float wpm);
     float wpm() const;
+
+    // Optional Farnsworth effective speed (0 = disabled/standard spacing).
+    void set_farnsworth_wpm(float eff_wpm);
+    float farnsworth_wpm() const;
+
+    // Invoked when a character begins keying (useful for live chat-room TX stream).
+    using CharKeyedCallback = std::function<void(char ch, bool new_line)>;
+    void set_char_keyed_callback(CharKeyedCallback cb);
 
     // Enqueue a complete string (Send-on-Enter). Returns assigned item ID.
     uint64_t enqueue_line(const std::string& text);
@@ -58,13 +67,17 @@ private:
     };
 
     void start_next_item_locked();
-    void load_next_char_segments_locked();
+    void load_next_char_segments_locked(std::vector<std::pair<char, bool>>& keyed_events);
     double dit_ms_locked() const noexcept;
+    double spacing_dit_ms_locked() const noexcept;
 
     mutable std::mutex mu_;
     TxSendMode mode_ = TxSendMode::SendOnEnter;
     float wpm_ = kDefaultTxWpm;
+    float farnsworth_wpm_ = 0.0f;
     uint64_t next_id_ = 1;
+    CharKeyedCallback char_keyed_cb_;
+    bool pending_new_line_event_ = false;
 
     std::vector<TxQueueItem> items_;
     size_t active_index_ = static_cast<size_t>(-1);
