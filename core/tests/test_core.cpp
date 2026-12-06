@@ -30,6 +30,34 @@ namespace {
 /// @brief Global failure counter incremented by every failed `CHECK` assertion across the test suite.
 int g_failures = 0;
 
+/// @brief Resolves a safe cross-platform writable scratch directory without throwing on Windows/POSIX.
+/// @param subdir Subdirectory name appended to the OS temp directory.
+/// @return Resolved scratch directory path.
+std::filesystem::path make_test_temp_dir(const char* subdir) {
+    std::error_code ec;
+    std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+    if (ec || base.empty()) {
+#if defined(_WIN32)
+        if (const char* local_app = std::getenv("LOCALAPPDATA"); local_app != nullptr && local_app[0] != '\0') {
+            base = std::filesystem::path(local_app) / "Temp";
+        } else if (const char* profile = std::getenv("USERPROFILE"); profile != nullptr && profile[0] != '\0') {
+            base = std::filesystem::path(profile);
+        } else {
+            base = std::filesystem::current_path(ec);
+        }
+#else
+        if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+            base = std::filesystem::path(home);
+        } else {
+            base = std::filesystem::current_path(ec);
+        }
+#endif
+    }
+    const auto dir = base / subdir;
+    std::filesystem::remove_all(dir, ec);
+    return dir;
+}
+
 /// @brief Minimal non-aborting test assertion macro that logs file, line, and diagnostic message on failure.
 #define CHECK(cond, msg)                                                        \
     do {                                                                        \
@@ -268,8 +296,7 @@ void test_adif_314_persistence_and_export() {
     CHECK(AdifLogger::derive_band_from_freq_str("28.060") == "10m", "28.060 MHz -> 10m");
     CHECK(AdifLogger::derive_band_from_freq_str("144.200") == "2m", "144.200 MHz -> 2m");
 
-    const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_test_adif";
-    std::filesystem::remove_all(tmp_dir);
+    const auto tmp_dir = make_test_temp_dir("kilocw_test_adif");
     const std::string log_file = (tmp_dir / "kilocw_log.adi").string();
     const std::string exp_file = (tmp_dir / "export.adi").string();
 
@@ -294,10 +321,14 @@ void test_adif_314_persistence_and_export() {
     }
 
     // Verify raw serialized ADIF 3.1.4 header and exact length-prefixed field tags.
-    std::ifstream ifs(exp_file);
-    std::ostringstream ss;
-    ss << ifs.rdbuf();
-    const std::string content = ss.str();
+    // Scope ifstream tightly so Windows releases its file handle before remove_all(tmp_dir).
+    std::string content;
+    {
+        std::ifstream ifs(exp_file);
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        content = ss.str();
+    }
 
     CHECK(content.find("<ADIF_VER:5>3.1.4") != std::string::npos, "Must include ADIF 3.1.4 version tag");
     CHECK(content.find("<EOH>") != std::string::npos, "Must include <EOH>");
@@ -319,7 +350,8 @@ void test_adif_314_persistence_and_export() {
     CHECK(reloaded.records()[0].callsign == "KD8UFZ", "Reloaded callsign must match");
     CHECK(reloaded.records()[0].band == "40m", "Reloaded band must match");
 
-    std::filesystem::remove_all(tmp_dir);
+    std::error_code rm_ec;
+    std::filesystem::remove_all(tmp_dir, rm_ec);
 }
 
 /// @brief Exercises the C ABI bridge (`kilocw_bridge.h`) with the internal test signal, waterfall draining, and band helper.
@@ -383,8 +415,7 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
     eng.set_lock_frequency(200.0f);
     CHECK(std::abs(eng.lock_frequency() - 200.0f) < 0.1f, "Lock frequency must support 200 Hz");
 
-    const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_v002_test";
-    std::filesystem::remove_all(tmp_dir);
+    const auto tmp_dir = make_test_temp_dir("kilocw_v002_test");
     const std::string log_file = (tmp_dir / "log.adi").string();
     eng.set_log_path(log_file);
 
@@ -428,16 +459,21 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
     CHECK(eng.log_qso(rec), "Should commit QSO with auto-attached <NOTES> transcript");
 
     // Verify <NOTES:len> was written to ADIF 3.1.4 file and QSO buffer boundary advanced cleanly.
-    std::ifstream ifs(log_file);
-    std::ostringstream ss;
-    ss << ifs.rdbuf();
-    const std::string adif = ss.str();
+    // Scope ifstream tightly so Windows releases its file lock before remove_all(tmp_dir).
+    std::string adif;
+    {
+        std::ifstream ifs(log_file);
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        adif = ss.str();
+    }
     CHECK(adif.find("<NOTES:") != std::string::npos, "ADIF file must contain <NOTES:len> tag");
     CHECK(adif.find("RX]") != std::string::npos && adif.find("TX]") != std::string::npos,
           "ADIF <NOTES> must contain both [HH:MMZ RX] and [HH:MMZ TX] chat transcript lines");
     CHECK(eng.active_qso_chat_notes().empty(), "Active QSO chat buffer must reset after QSO commit");
 
-    std::filesystem::remove_all(tmp_dir);
+    std::error_code rm_ec;
+    std::filesystem::remove_all(tmp_dir, rm_ec);
 }
 
 /// @brief Tests live RX-to-speaker pass-through volume scaling, automatic muting during TX, and clean resumption after abort.
@@ -511,8 +547,7 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
           "DSP pipeline must remain finite and self-heal after NaN/Inf input samples");
 
     // 2. Atomic ADIF persistence, backup recovery, <CONTEST_ID>, and filtered exports.
-    const auto tmp_dir = std::filesystem::temp_directory_path() / "kilocw_v004_adif_test";
-    std::filesystem::remove_all(tmp_dir);
+    const auto tmp_dir = make_test_temp_dir("kilocw_v004_adif_test");
     const std::string log_path = (tmp_dir / "kilocw_log.adi").string();
     const std::string contest_out = (tmp_dir / "pota.adi").string();
     const std::string date_out = (tmp_dir / "range.adi").string();
@@ -580,7 +615,8 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
     CHECK(esp.has_value() && esp->id == "kilocw_native" && esp->handshake_cmd == "\x01ID?\n",
           "Registry must match Espressif ESP32-S3 KiloCW Keyer Hub with \\x01ID? handshake");
 
-    std::filesystem::remove_all(tmp_dir);
+    std::error_code rm_ec;
+    std::filesystem::remove_all(tmp_dir, rm_ec);
 }
 
 /// @brief Verifies centralized ErrorReporter GitHub Issue URL, maintainer email mailto URL,
@@ -628,24 +664,32 @@ void test_error_reporter_urls() {
 /// @brief Entry point executing all KiloCW core unit and integration tests and returning 0 on full pass.
 /// @return `0` if every `CHECK` passed; `1` if one or more assertions failed.
 int main() {
-    std::cout << "Running KiloCW Core C++20 Test Suite...\n";
-    test_fft_peak_accuracy();
-    // Sweep adaptive CW decoder across the full 5..45 WPM operating envelope and varied audio pitches.
-    test_adaptive_cw_decoder_wpm(5.0f, 700.0f, 0.03f);
-    test_adaptive_cw_decoder_wpm(12.0f, 650.0f, 0.035f);
-    test_adaptive_cw_decoder_wpm(20.0f, 700.0f, 0.045f);
-    test_adaptive_cw_decoder_wpm(30.0f, 750.0f, 0.04f);
-    test_adaptive_cw_decoder_wpm(45.0f, 600.0f, 0.03f);
-    test_noise_and_static_rejection();
-    test_off_frequency_rejection();
-    test_tx_fifo_and_sidetone_loopback();
-    test_send_as_you_type();
-    test_adif_314_persistence_and_export();
-    test_c_abi_test_signal_pipeline();
-    test_200hz_low_pitch_and_chat_adif_notes_and_registry();
-    test_speaker_monitor_passthrough_and_tx_automute();
-    test_self_healing_dsp_and_adif_backup_and_filters();
-    test_error_reporter_urls();
+    try {
+        std::cout << "Running KiloCW Core C++20 Test Suite...\n";
+        test_fft_peak_accuracy();
+        // Sweep adaptive CW decoder across the full 5..45 WPM operating envelope and varied audio pitches.
+        test_adaptive_cw_decoder_wpm(5.0f, 700.0f, 0.03f);
+        test_adaptive_cw_decoder_wpm(12.0f, 650.0f, 0.035f);
+        test_adaptive_cw_decoder_wpm(20.0f, 700.0f, 0.045f);
+        test_adaptive_cw_decoder_wpm(30.0f, 750.0f, 0.04f);
+        test_adaptive_cw_decoder_wpm(45.0f, 600.0f, 0.03f);
+        test_noise_and_static_rejection();
+        test_off_frequency_rejection();
+        test_tx_fifo_and_sidetone_loopback();
+        test_send_as_you_type();
+        test_adif_314_persistence_and_export();
+        test_c_abi_test_signal_pipeline();
+        test_200hz_low_pitch_and_chat_adif_notes_and_registry();
+        test_speaker_monitor_passthrough_and_tx_automute();
+        test_self_healing_dsp_and_adif_backup_and_filters();
+        test_error_reporter_urls();
+    } catch (const std::exception& e) {
+        std::cerr << "[FAIL] Uncaught exception: " << e.what() << "\n";
+        return 1;
+    } catch (...) {
+        std::cerr << "[FAIL] Uncaught unknown exception\n";
+        return 1;
+    }
 
     if (g_failures == 0) {
         std::cout << "[PASS] All KiloCW core tests passed!\n";

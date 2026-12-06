@@ -24,14 +24,16 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <initguid.h>
+#include <propkey.h>
+#include <propsys.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <avrt.h>
 #include <combaseapi.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
-#include <mmdeviceapi.h>
 #include <mmreg.h>
-#include <propsys.h>
 #endif
 
 namespace kilocw::windows_hal {

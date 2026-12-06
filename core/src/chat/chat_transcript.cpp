@@ -21,7 +21,9 @@ std::string ChatTranscript::current_utc_hhmmz() {
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
-    gmtime_s(&utc, &now);
+    if (gmtime_s(&utc, &now) != 0) {
+        utc = std::tm{};
+    }
 #else
     gmtime_r(&now, &utc);
 #endif

@@ -79,7 +79,9 @@ std::string AdifLogger::current_utc_date() {
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
-    gmtime_s(&utc, &now);
+    if (gmtime_s(&utc, &now) != 0) {
+        utc = std::tm{};
+    }
 #else
     gmtime_r(&now, &utc);
 #endif
@@ -97,7 +99,9 @@ std::string AdifLogger::current_utc_time() {
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
-    gmtime_s(&utc, &now);
+    if (gmtime_s(&utc, &now) != 0) {
+        utc = std::tm{};
+    }
 #else
     gmtime_r(&now, &utc);
 #endif
@@ -451,10 +455,11 @@ bool AdifLogger::write_atomic(const std::string& dest_path,
     // Atomically move staged file into place on the same filesystem.
     std::filesystem::rename(tmp_path, target, ec);
     if (ec) {
-        // Fallback copy+remove if rename across devices/filesystems fails.
+        // Fallback copy+remove if rename across devices/filesystems or Windows target lock fails.
         ec.clear();
         std::filesystem::copy_file(tmp_path, target, std::filesystem::copy_options::overwrite_existing, ec);
-        std::filesystem::remove(tmp_path, ec);
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp_path, rm_ec);
         return !ec;
     }
     return true;

@@ -781,7 +781,10 @@ private:
     /// @brief Populates the QSL ListBox grouped cleanly by UTC Date & Contest ID headers.
     void refresh_qso_list() {
         ::SendMessageW(list_qsos_, LB_RESETCONTENT, 0, 0);
-        const auto qsos = engine_.recent_qsos(200);
+        auto qsos = engine_.recent_qsos();
+        if (qsos.size() > 200) {
+            qsos.erase(qsos.begin(), qsos.end() - 200);
+        }
         std::map<std::string, std::vector<kilocw::QsoRecord>, std::greater<>> groups;
         for (const auto& q : qsos) {
             const std::string key = q.qso_date + " | " + (q.contest_id.empty() ? "GENERAL" : q.contest_id);
@@ -1221,7 +1224,8 @@ private:
                     toggle_tx_bar();
                 } else if (id == kIdChkSait) {
                     sait_enabled_ = (::SendMessageW(chk_sait_, BM_GETCHECK, 0, 0) == BST_CHECKED);
-                    engine_.set_tx_mode(sait_enabled_ ? kilocw::TxMode::SendAsYouType : kilocw::TxMode::SendOnEnter);
+                    engine_.set_tx_mode(sait_enabled_ ? kilocw::TxSendMode::SendAsYouType
+                                                      : kilocw::TxSendMode::SendOnEnter);
                 } else if (id == kIdBtnTxSend) {
                     submit_tx_line();
                 } else if (id == kIdBtnTxAbort) {

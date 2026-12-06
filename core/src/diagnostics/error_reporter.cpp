@@ -20,7 +20,9 @@ std::string ErrorReporter::current_utc_iso() {
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
-    gmtime_s(&utc, &now);
+    if (gmtime_s(&utc, &now) != 0) {
+        utc = std::tm{};
+    }
 #else
     gmtime_r(&now, &utc);
 #endif
@@ -37,7 +39,7 @@ std::string ErrorReporter::url_encode(const std::string& input) {
     std::string out;
     out.reserve(input.size() * 2);
     for (unsigned char c : input) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+        if (std::isalnum(static_cast<int>(c)) || c == '-' || c == '_' || c == '.' || c == '~') {
             out.push_back(static_cast<char>(c));
         } else if (c == ' ') {
             out.append("%20");
