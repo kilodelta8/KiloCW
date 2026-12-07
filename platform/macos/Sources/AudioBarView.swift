@@ -137,11 +137,8 @@ struct AudioBarView: View {
                 .help("Speaker Monitor pass-through volume (\(Int(vm.speakerMonitorVolume * 100))%)")
             }
 
-            // Section 5: Horizontal RMS + Peak-Hold Level Meter & 0 dBFS CLIP LED.
-            AudioLevelMeterView(rmsDb: vm.rmsDb, peakDb: vm.peakDb, clipping: vm.isClipping)
-                .frame(width: 84, height: 18)
-
-            // Section 6: Offline CW Test Signal generator toggle + quick 200 Hz / 700 Hz pitch flip button.
+            // Section 5: Offline CW Test Signal generator toggle + quick 200 Hz / 700 Hz pitch flip button.
+            // (Unified vertical incoming audio level strip is docked exclusively to the right of the waterfall.)
             HStack(spacing: 3) {
                 Button(action: { vm.toggleTestSignal() }) {
                     HStack(spacing: 4) {
@@ -200,15 +197,15 @@ struct AudioBarView: View {
                 .controlSize(.small)
 
                 Button(action: { vm.snapToSidetonePreset() }) {
-                    Text("Snap")
+                    Text("SNAP")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(.black)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
+                        .frame(width: 46, height: 24)
                         .background(Color(red: 1.0, green: 0.72, blue: 0.14))
                         .cornerRadius(4)
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .help("Snap waterfall reticle & bandpass filter to selected pitch (200–750 Hz)")
             }
 
@@ -261,8 +258,8 @@ struct AudioBarView: View {
                 KeyerSettingsPopover(vm: vm)
             }
 
-            // Section 10: TX Compose Bar Toggle (Cmd+I / Ctrl+I) — shows lock icon when Keyer Presence Gate is engaged.
-            Button(action: { vm.toggleTxPane() }) {
+            // Section 10: TX Focus Shortcut Button (Cmd+I / Ctrl+I focuses the permanent bottom TX bar).
+            Button(action: { vm.focusTxCompose() }) {
                 HStack(spacing: 4) {
                     if !vm.isTextTxUnlocked {
                         Image(systemName: "lock.fill")
@@ -272,18 +269,19 @@ struct AudioBarView: View {
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     Text("⌘I")
                         .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundColor(vm.isTxPaneOpen ? .black.opacity(0.7) : Color(white: 0.55))
+                        .foregroundColor(vm.isTextTxUnlocked ? Color(white: 0.65) : Color(white: 0.42))
                 }
-                .foregroundColor(vm.isTxPaneOpen ? .black : (vm.isTextTxUnlocked ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(white: 0.55)))
+                .foregroundColor(vm.isTextTxUnlocked ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(white: 0.48))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(vm.isTxPaneOpen ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.08))
+                .background(Color.white.opacity(0.08))
                 .cornerRadius(4)
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .help(vm.isTextTxUnlocked
-                  ? "Toggle TX Compose & FIFO Queue pane (Cmd+I / Ctrl+I)"
-                  : "Manual Key Mode — Connect USB Keyer to unlock Text TX")
+                  ? "Focus permanent bottom TX entry bar (Cmd+I / Ctrl+I)"
+                  : "Connect USB Keyer to Enable Text TX")
 
             // Section 11: Compact Hide/Show QSL Logger Pane Toggle (Cmd+L).
             Button(action: { vm.toggleQsoLogger() }) {
@@ -329,74 +327,6 @@ struct AudioBarView: View {
             return vm.keyerIsKiloCwNative ? "KiloCW Keyer: Connected" : "USB Keyer: Connected"
         }
         return "Manual Key Mode"
-    }
-}
-
-/// @brief Compact horizontal audio level meter displaying green-yellow-orange RMS fill, peak-hold tick, and CLIP LED.
-private struct AudioLevelMeterView: View {
-    // MARK: - Meter Inputs
-
-    /// @brief Current RMS input level in dBFS.
-    let rmsDb: Float
-    /// @brief Decaying peak-hold input level in dBFS.
-    let peakDb: Float
-    /// @brief `true` when input samples hit full-scale clipping (`>= 0 dBFS`).
-    let clipping: Bool
-
-    /// @brief Normalizes a dBFS value in `[-60, 0]` onto `[0.0, 1.0]` for bar width calculation.
-    /// @param db Signal level in dBFS.
-    /// @return Clamped normalized scalar in `[0.0, 1.0]`.
-    private func dbToNorm(_ db: Float) -> CGFloat {
-        let clamped = min(max(db, -60.0), 0.0)
-        return CGFloat((clamped + 60.0) / 60.0)
-    }
-
-    /// @brief Renders the horizontal RMS gradient bar, sliding peak-hold indicator, and right-aligned CLIP badge.
-    var body: some View {
-        HStack(spacing: 4) {
-            // Horizontal RMS gradient track with peak-hold cursor.
-            GeometryReader { geo in
-                let w = geo.size.width
-                let rmsW = w * dbToNorm(rmsDb)
-                let peakX = w * dbToNorm(peakDb)
-
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color.black.opacity(0.65))
-
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.green, Color.yellow, Color.orange],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(0, rmsW))
-
-                    if peakDb > -58.0 {
-                        Rectangle()
-                            .fill(peakDb > -3.0 ? Color.red : Color.white)
-                            .frame(width: 2)
-                            .offset(x: min(max(0, peakX - 1), w - 2))
-                    }
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 3)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                )
-            }
-            .frame(height: 10)
-
-            // Red CLIP warning indicator illuminated when input headroom is exceeded.
-            Text("CLIP")
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
-                .foregroundColor(clipping ? .white : Color(white: 0.35))
-                .padding(.horizontal, 3)
-                .padding(.vertical, 2)
-                .background(clipping ? Color.red : Color.white.opacity(0.05))
-                .cornerRadius(3)
-        }
     }
 }
 

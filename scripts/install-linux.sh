@@ -145,12 +145,70 @@ if [[ ${EUID} -ne 0 ]]; then
     SUDO="sudo"
 fi
 
+# Zero-Touch Prerequisite Bootstrap: install required Ubuntu/Debian/OrdnanceOS packages
+# non-interactively BEFORE running git or cmake so fresh systems succeed with zero manual steps.
+bootstrap_linux_prerequisites() {
+    if [[ ${SKIP_APT} -eq 1 ]]; then
+        return 0
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+        local required_pkgs=(
+            git
+            build-essential
+            cmake
+            ninja-build
+            pkg-config
+            usbutils
+            libasound2-dev
+            libpulse-dev
+            libgtk-4-dev
+            libepoxy-dev
+        )
+        local missing_pkgs=()
+        local pkg
+        for pkg in "${required_pkgs[@]}"; do
+            if ! dpkg -s "${pkg}" >/dev/null 2>&1; then
+                missing_pkgs+=("${pkg}")
+            fi
+        done
+        if [[ ${#missing_pkgs[@]} -gt 0 ]]; then
+            log "Installing missing Linux prerequisites non-interactively: ${missing_pkgs[*]}"
+            DEBIAN_FRONTEND=noninteractive ${SUDO} apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive ${SUDO} apt-get install -y -qq "${missing_pkgs[@]}"
+        else
+            log "All Ubuntu/Debian build, audio, and GTK4 prerequisites are already installed."
+        fi
+    else
+        warn "apt-get not detected. Ensure git, C++20 compiler, cmake, ninja, ALSA, PulseAudio, GTK4 & epoxy dev headers are installed."
+    fi
+}
+
+# Automatically configure the operator's dialout group membership for /dev/ttyUSB* / /dev/ttyACM*
+configure_dialout_group() {
+    local target_user="${SUDO_USER:-${USER:-}}"
+    if [[ -z "${target_user}" || "${target_user}" == "root" ]]; then
+        return 0
+    fi
+    if getent group dialout >/dev/null 2>&1; then
+        if id -nG "${target_user}" 2>/dev/null | grep -qw dialout; then
+            log "User '${target_user}' is already a member of the 'dialout' serial keyer group."
+        else
+            log "Adding '${target_user}' to 'dialout' group for USB serial keyer access..."
+            ${SUDO} usermod -aG dialout "${target_user}"
+            log "Confirmed: '${target_user}' added to 'dialout' (log out and back in once for serial permissions to take effect)."
+        fi
+    fi
+}
+
+# Run zero-touch dependency check immediately before any git/cmake operation
+bootstrap_linux_prerequisites
+
 # Interactive Menu Prompt when no explicit action flag was supplied on a TTY
 if [[ -z "${ACTION}" ]]; then
     if [[ -t 0 ]]; then
         # Display interactive selector when stdin is attached to a terminal
         printf "\n\033[1;33m======================================================\033[0m\n"
-        printf "\033[1;36m  KiloCW v0.1.6-alpha — Linux Installer & Keyer Tool\033[0m\n"
+        printf "\033[1;36m  KiloCW v0.1.7-alpha — Linux Installer & Keyer Tool\033[0m\n"
         printf "\033[1;33m======================================================\033[0m\n"
         printf "  [1] Install / Update KiloCW Desktop App\n"
         printf "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)\n"
@@ -177,37 +235,10 @@ fi
 #        optionally runs CTest, and installs the binary plus an XDG .desktop launcher.
 # @return 0 on success; exits non-zero if CMake, build, tests, or installation fail.
 install_linux_app() {
-    # 1. Provision compiler, CMake/Ninja, USB utilities, and ALSA/PulseAudio/UI headers via apt-get
-    if [[ ${SKIP_APT} -eq 0 ]]; then
-        if command -v apt-get >/dev/null 2>&1; then
-            log "Installing build, ALSA/PulseAudio, and UI toolkit dev packages via apt-get..."
-            ${SUDO} apt-get update
-            # Prefer full package list including GTK4; fall back without libgtk-4-dev on older distros
-            ${SUDO} apt-get install -y \
-                build-essential \
-                cmake \
-                ninja-build \
-                pkg-config \
-                usbutils \
-                libasound2-dev \
-                libpulse-dev \
-                libsdl2-dev \
-                libgtk-4-dev || \
-            ${SUDO} apt-get install -y \
-                build-essential \
-                cmake \
-                ninja-build \
-                pkg-config \
-                usbutils \
-                libasound2-dev \
-                libpulse-dev \
-                libsdl2-dev
-        else
-            warn "apt-get not detected. Ensure C++20 compiler, cmake, ninja, ALSA & PulseAudio dev headers are installed."
-        fi
-    fi
+    # 1. Configure dialout serial keyer permissions automatically (zero-touch)
+    configure_dialout_group
 
-    # 2. Configure and build C++20 core library + Linux native host in Release mode using Ninja
+    # 2. Configure and build C++20 core library + Linux native GTK4/CLI host in Release mode using Ninja
     log "Configuring & building KiloCW (C++20 Release)..."
     cmake -S "${REPO_ROOT}" -B "${BUILD_DIR}" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
@@ -247,12 +278,17 @@ install_linux_app() {
 [Desktop Entry]
 Type=Application
 Name=KiloCW
-Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger (Hold Shift for CLI)
 Exec=${bin_dir}/kilocw
 Icon=kilocw
-Terminal=true
+Terminal=false
 Categories=HamRadio;AudioVideo;Utility;
 Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+Actions=cli;
+
+[Desktop Action cli]
+Name=Launch KiloCW in Terminal CLI Mode
+Exec=x-terminal-emulator -e ${bin_dir}/kilocw --cli
 EOF
     else
         bin_dir="/usr/local/bin"
@@ -275,20 +311,23 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=KiloCW
-Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger (Hold Shift for CLI)
 Exec=${bin_dir}/kilocw
 Icon=kilocw
-Terminal=true
+Terminal=false
 Categories=HamRadio;AudioVideo;Utility;
 Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+Actions=cli;
+
+[Desktop Action cli]
+Name=Launch KiloCW in Terminal CLI Mode
+Exec=x-terminal-emulator -e ${bin_dir}/kilocw --cli
 EOF
     fi
 
-    log "KiloCW installed successfully to ${bin_dir}/kilocw!"
+    log "KiloCW v0.1.7-alpha installed successfully to ${bin_dir}/kilocw!"
     log "Hicolor icons installed under ${icon_root}/<size>/apps/kilocw.png"
-    log "Desktop launcher created at ${app_dir}/kilocw.desktop (Icon=kilocw)"
-    log "Tip: add your user to the 'dialout' group for /dev/ttyUSB* / /dev/ttyACM* serial keyer access:"
-    log "  sudo usermod -aG dialout \$USER"
+    log "Desktop launcher created at ${app_dir}/kilocw.desktop (Normal click = GTK4 GUI | Hold Shift or --cli = Terminal mode)"
 }
 
 # @fn detect_esp32s3_linux

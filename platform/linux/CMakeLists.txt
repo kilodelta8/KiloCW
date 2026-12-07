@@ -34,8 +34,7 @@ target_link_libraries(kilocw
         Threads::Threads
 )
 
-# Auto-detect optional Linux audio backends via pkg-config and enable their
-# compile-time feature macros so either or both backends can be compiled in
+# Probe optional GTK4, Epoxy, and X11 libraries for the native Linux desktop GUI + Shift/Alt CLI modifier
 if(PkgConfig_FOUND)
     # Probe libasound2 (ALSA) headers and shared library
     pkg_check_modules(ALSA QUIET alsa)
@@ -51,6 +50,30 @@ if(PkgConfig_FOUND)
         target_compile_definitions(kilocw PRIVATE KILOCW_HAS_PULSE=1)
         target_include_directories(kilocw PRIVATE ${PULSE_SIMPLE_INCLUDE_DIRS})
         target_link_libraries(kilocw PRIVATE ${PULSE_SIMPLE_LIBRARIES})
+    endif()
+
+    # Probe GTK4 (libgtk-4-dev) for the full native Linux desktop GUI
+    pkg_check_modules(GTK4 QUIET gtk4)
+    if(GTK4_FOUND)
+        target_compile_definitions(kilocw PRIVATE KILOCW_HAS_GTK4=1)
+        target_include_directories(kilocw PRIVATE ${GTK4_INCLUDE_DIRS})
+        target_link_libraries(kilocw PRIVATE ${GTK4_LIBRARIES})
+    endif()
+
+    # Probe libepoxy (libepoxy-dev) for OpenGL/GTK4 rendering support
+    pkg_check_modules(EPOXY QUIET epoxy)
+    if(EPOXY_FOUND)
+        target_compile_definitions(kilocw PRIVATE KILOCW_HAS_EPOXY=1)
+        target_include_directories(kilocw PRIVATE ${EPOXY_INCLUDE_DIRS})
+        target_link_libraries(kilocw PRIVATE ${EPOXY_LIBRARIES})
+    endif()
+
+    # Probe X11 optionally for instant Shift/Alt modifier key detection on desktop launcher clicks
+    pkg_check_modules(X11 QUIET x11)
+    if(X11_FOUND)
+        target_compile_definitions(kilocw PRIVATE KILOCW_HAS_X11=1)
+        target_include_directories(kilocw PRIVATE ${X11_INCLUDE_DIRS})
+        target_link_libraries(kilocw PRIVATE ${X11_LIBRARIES})
     endif()
 endif()
 

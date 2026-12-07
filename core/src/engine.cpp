@@ -244,6 +244,11 @@ std::string KiloCWEngine::active_qso_chat_notes() const {
     return chat_transcript_.format_active_qso_notes();
 }
 
+/// @brief Updates the list of End-of-Turn ProSign tokens closing multi-line RX chat bubbles.
+void KiloCWEngine::set_end_of_turn_prosigns(const std::vector<std::string>& markers) {
+    chat_transcript_.set_end_of_turn_prosigns(markers);
+}
+
 // --- TX & Hardware Keyer Registry + Presence Gate ---
 
 /// @brief Sets the TX transmission mode (line-buffered vs live character-by-character).
@@ -689,6 +694,18 @@ bool KiloCWEngine::set_log_path(const std::string& path) {
 std::string KiloCWEngine::log_path() const {
     std::lock_guard<std::mutex> lock(adif_mu_);
     return adif_logger_.log_path();
+}
+
+/// @brief Updates operator & station profile defaults auto-populated into ADIF 3.1.4 records.
+void KiloCWEngine::set_station_profile(const StationProfile& profile) {
+    std::lock_guard<std::mutex> lock(adif_mu_);
+    adif_logger_.set_station_profile(profile);
+}
+
+/// @brief Returns a copy of the active operator & station profile.
+StationProfile KiloCWEngine::station_profile() const {
+    std::lock_guard<std::mutex> lock(adif_mu_);
+    return adif_logger_.station_profile();
 }
 
 /// @brief Logs a QSO record, auto-attaching active chat notes, advancing the QSO boundary, and publishing to OrdnanceOS sync.

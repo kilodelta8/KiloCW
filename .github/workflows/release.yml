@@ -93,7 +93,7 @@ jobs:
       - name: Install Linux Build & Audio Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build libasound2-dev libpulse-dev libgtk-4-dev dpkg-dev
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config libasound2-dev libpulse-dev libgtk-4-dev libepoxy-dev libx11-dev dpkg-dev
 
       # Configure and compile KiloCW in Release mode using all available logical cores
       - name: Build KiloCW for Linux
@@ -133,10 +133,10 @@ jobs:
           [Desktop Entry]
           Type=Application
           Name=KiloCW
-          Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+          Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger (Hold Shift for CLI)
           Exec=/usr/local/bin/kilocw
           Icon=kilocw
-          Terminal=true
+          Terminal=false
           Categories=HamRadio;AudioVideo;Utility;
           Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
           EOF

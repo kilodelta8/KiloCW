@@ -1,42 +1,46 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/SettingsView.swift
 // @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: Modal SwiftUI Settings sheet (Cmd+,) providing four tabs for Audio & Waterfall, Keyer Hardware, Station & ADIF, and OrdnanceOS Team Sync.
+// @date: 2026-12-07
+// @description: Modal SwiftUI Settings sheet (Cmd+,) providing five tabs for Audio & Waterfall, Keyer Hardware, Operator/Station & ADIF, CW ProSigns Manager, and OrdnanceOS Team Sync.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import SwiftUI
 
-/// @brief Minimal high-contrast modal Settings sheet (`Cmd+,`) with 4 focused configuration tabs:
-///        1. Audio & Waterfall (default sidetone pitch, squelch sensitivity, waterfall color palette)
-///        2. Keyer Hardware (detected profile, Presence Gate lockout, offline simulation, TX WPM & Farnsworth)
-///        3. Station & ADIF (operator callsign, grid square, persistent `.adi` logbook path)
-///        4. OrdnanceOS Team (mesh/node sync scaffold backed by C++20 `OrdnanceSyncClient`)
+/// @brief Minimal high-contrast modal Settings sheet (`Cmd+,`) with 5 focused configuration tabs:
+///        1. Audio & Waterfall (sidetone pitch with N/n->9 entry, squelch, waterfall palette)
+///        2. Keyer Hardware (detected profile, Presence Gate lockout, simulation, TX WPM & Farnsworth)
+///        3. Operator / Station & ADIF (full ADIF 3.1.4 station profile auto-populate + logbook path)
+///        4. ProSigns (standard & custom CW ProSigns with End-of-Turn chat bubble control)
+///        5. OrdnanceOS Team (mesh/node sync scaffold + GitHub/Email bug reporting)
 struct SettingsView: View {
     // MARK: - View State & Constants
 
-    /// @brief Shared reactive ViewModel holding persisted station, audio, keyer, and sync configuration.
     @ObservedObject var vm: EngineViewModel
-    /// @brief SwiftUI environment action used by the Done button to dismiss the sheet.
     @Environment(\.dismiss) private var dismiss
-    /// @brief Index of the active settings tab (`0`..`3`).
     @State private var selectedTab: Int = 0
 
-    /// @brief Standard CW sidetone pitch offsets (Hz) offered in the default offset picker.
+    // Custom ProSign draft fields
+    @State private var newProSignCode: String = ""
+    @State private var newProSignMeaning: String = ""
+    @State private var newProSignToken: String = ""
+    @State private var newProSignEndOfTurn: Bool = false
+
+    // Numeric cut-number entry drafts (WPM & Sidetone Pitch)
+    @State private var wpmDraft: String = ""
+    @State private var pitchDraft: String = ""
+
     private let sidetonePresets: [Float] = [200, 300, 400, 500, 600, 650, 700, 750]
 
-    // MARK: - View Body
-
-    /// @brief Renders the sheet header (`Cmd+Return` to save & close) and the 4-tab grouped form layout.
     var body: some View {
         VStack(spacing: 0) {
-            // Sheet Title Bar: brand header, version label, and Cmd+Return Done button.
+            // Sheet Title Bar
             HStack {
                 Text("KiloCW SETTINGS")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
-                Text("v0.0.4-alpha")
+                Text("v0.1.7-alpha")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(Color(white: 0.5))
                 Spacer()
@@ -53,9 +57,9 @@ struct SettingsView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // 4-Tab Preferences Container
+            // 5-Tab Preferences Container
             TabView(selection: $selectedTab) {
-                // Tab 0: Audio & Waterfall (default pitch snap, squelch threshold, shader colormap, input classification).
+                // Tab 0: Audio & Waterfall
                 Form {
                     Section("Receiver Audio & Pitch (200–1,200 Hz)") {
                         Picker("Default Sidetone Offset", selection: $vm.sidetonePresetHz) {
@@ -64,8 +68,27 @@ struct SettingsView: View {
                             }
                         }
                         .onChange(of: vm.sidetonePresetHz) { newHz in
+                            pitchDraft = "\(Int(newHz))"
                             vm.snapToSidetonePreset(newHz)
                             vm.saveSettings()
+                        }
+
+                        HStack {
+                            Text("Custom Pitch (Hz, N→9)")
+                            Spacer()
+                            TextField("700", text: Binding(
+                                get: { pitchDraft.isEmpty ? "\(Int(vm.lockFreqHz.rounded()))" : pitchDraft },
+                                set: { raw in
+                                    let clean = CutNumberConverter.sanitizeNumeric(raw, allowDecimal: false, maxLength: 4)
+                                    pitchDraft = clean
+                                    if let hz = Float(clean), hz >= 200, hz <= 1200 {
+                                        vm.setLockFrequency(hz)
+                                    }
+                                }
+                            ))
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 72)
+                            .multilineTextAlignment(.trailing)
                         }
 
                         HStack {
@@ -95,10 +118,10 @@ struct SettingsView: View {
                     }
                 }
                 .formStyle(.grouped)
-                .tabItem { Label("Audio & Waterfall", systemImage: "waveform") }
+                .tabItem { Label("Audio", systemImage: "waveform") }
                 .tag(0)
 
-                // Tab 1: Keyer Hardware (detected profile telemetry, presence gate, simulation toggle, TX/Farnsworth speed).
+                // Tab 1: Keyer Hardware
                 Form {
                     Section("Detected Keyer Profile") {
                         LabeledContent("Status", value: vm.isKeyerConnected ? "Connected" : "Manual Key Mode")
@@ -122,18 +145,33 @@ struct SettingsView: View {
 
                     Section("TX Speed & Farnsworth Timing") {
                         HStack {
-                            Text("TX Character Speed")
+                            Text("TX Character Speed (N→9)")
                             Slider(
                                 value: Binding(
                                     get: { Double(vm.txWpm) },
-                                    set: { vm.setTxWpm(Float($0)) }
+                                    set: {
+                                        vm.setTxWpm(Float($0))
+                                        wpmDraft = "\(Int($0.rounded()))"
+                                    }
                                 ),
                                 in: 5.0...45.0,
                                 step: 1.0
                             )
-                            Text("\(Int(vm.txWpm.rounded())) WPM")
-                                .font(.system(size: 11, design: .monospaced))
-                                .frame(width: 56, alignment: .trailing)
+                            TextField("20", text: Binding(
+                                get: { wpmDraft.isEmpty ? "\(Int(vm.txWpm.rounded()))" : wpmDraft },
+                                set: { raw in
+                                    let clean = CutNumberConverter.sanitizeNumeric(raw, allowDecimal: false, maxLength: 2)
+                                    wpmDraft = clean
+                                    if let val = Float(clean), val >= 5, val <= 45 {
+                                        vm.setTxWpm(val)
+                                    }
+                                }
+                            ))
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(width: 44)
+                            .multilineTextAlignment(.trailing)
+                            Text("WPM")
+                                .font(.system(size: 10.5, design: .monospaced))
                         }
 
                         HStack {
@@ -153,19 +191,80 @@ struct SettingsView: View {
                     }
                 }
                 .formStyle(.grouped)
-                .tabItem { Label("Keyer Hardware", systemImage: "cable.connector.horizontal") }
+                .tabItem { Label("Keyer", systemImage: "cable.connector.horizontal") }
                 .tag(1)
 
-                // Tab 2: Station & ADIF (operator callsign/grid metadata and persistent ADIF 3.1.4 path).
+                // Tab 2: Operator / Station Info & ADIF 3.1.4 Auto-Populate
                 Form {
-                    Section("Operator Station") {
-                        TextField("My Callsign (e.g. KD8UFZ)", text: $vm.myCallsign)
-                            .font(.system(.body, design: .monospaced))
-                            .onChange(of: vm.myCallsign) { _ in vm.saveSettings() }
+                    Section("Operator & Station Profile (Auto-Populates ADIF 3.1.4, PDF & TX Macros)") {
+                        TextField("Call Sign (e.g. KD8UFZ)", text: Binding(
+                            get: { vm.myCallsign },
+                            set: { vm.myCallsign = $0.uppercased(); vm.saveSettings() }
+                        ))
+                        .font(.system(.body, design: .monospaced))
 
-                        TextField("Grid Square (e.g. EN80)", text: $vm.myGridSquare)
+                        TextField("Operator Name (e.g. John Durham)", text: Binding(
+                            get: { vm.myOperatorName },
+                            set: { vm.myOperatorName = $0; vm.saveSettings() }
+                        ))
+
+                        TextField("Grid Square (4/6-char, e.g. EM79)", text: Binding(
+                            get: { vm.myGridSquare },
+                            set: { vm.myGridSquare = $0.uppercased(); vm.saveSettings() }
+                        ))
+                        .font(.system(.body, design: .monospaced))
+
+                        TextField("QTH / City & State (e.g. Dayton, OH)", text: Binding(
+                            get: { vm.myQth },
+                            set: { vm.myQth = $0; vm.saveSettings() }
+                        ))
+
+                        TextField("Rig (e.g. YouKits HB-1B Mk3)", text: Binding(
+                            get: { vm.myRig },
+                            set: { vm.myRig = $0; vm.saveSettings() }
+                        ))
+
+                        TextField("Antenna (e.g. EFHW 40-10m)", text: Binding(
+                            get: { vm.myAntenna },
+                            set: { vm.myAntenna = $0; vm.saveSettings() }
+                        ))
+
+                        HStack(spacing: 12) {
+                            TextField("Power (W)", text: Binding(
+                                get: { vm.myTxPower },
+                                set: {
+                                    vm.myTxPower = CutNumberConverter.sanitizeNumeric($0, allowDecimal: true, maxLength: 6)
+                                    vm.saveSettings()
+                                }
+                            ))
                             .font(.system(.body, design: .monospaced))
-                            .onChange(of: vm.myGridSquare) { _ in vm.saveSettings() }
+
+                            TextField("CQ Zone", text: Binding(
+                                get: { vm.myCqZone },
+                                set: {
+                                    vm.myCqZone = CutNumberConverter.sanitizeNumeric($0, allowDecimal: false, maxLength: 2)
+                                    vm.saveSettings()
+                                }
+                            ))
+                            .font(.system(.body, design: .monospaced))
+
+                            TextField("ITU Zone", text: Binding(
+                                get: { vm.myItuZone },
+                                set: {
+                                    vm.myItuZone = CutNumberConverter.sanitizeNumeric($0, allowDecimal: false, maxLength: 2)
+                                    vm.saveSettings()
+                                }
+                            ))
+                            .font(.system(.body, design: .monospaced))
+                        }
+
+                        Picker("Time Zone Display", selection: Binding(
+                            get: { vm.timezoneMode },
+                            set: { vm.timezoneMode = $0; vm.saveSettings() }
+                        )) {
+                            Text("UTC (Zulu — Standard Amateur Radio)").tag("UTC")
+                            Text("Local System Timezone").tag("LOCAL")
+                        }
                     }
 
                     Section("ADIF 3.1.4 Logbook") {
@@ -173,16 +272,101 @@ struct SettingsView: View {
                             .font(.system(size: 11.5, design: .monospaced))
                             .onSubmit { vm.saveSettings() }
 
-                        Text("Committed QSOs automatically embed their active session RX/TX chat transcript into the ADIF 3.1.4 <NOTES> tag. Raw session chat stays RAM-only and is wiped on exit.")
-                            .font(.system(size: 10.5))
+                        Text("Auto-populates <STATION_CALLSIGN>, <OPERATOR>, <MY_GRIDSQUARE>, <MY_RIG>, <TX_PWR>, <MY_CQ_ZONE>, <MY_ITU_ZONE>, and active RX/TX chat <NOTES> in every ADIF 3.1.4 record.")
+                            .font(.system(size: 10))
                             .foregroundColor(.secondary)
                     }
                 }
                 .formStyle(.grouped)
-                .tabItem { Label("Station & ADIF", systemImage: "antenna.radiowaves.left.and.right") }
+                .tabItem { Label("Station", systemImage: "antenna.radiowaves.left.and.right") }
                 .tag(2)
 
-                // Tab 3: OrdnanceOS Team Integration (endpoint/node/channel fields + live stub connectivity test).
+                // Tab 3: CW ProSigns Manager (BT, EE, AR, SK, KN, K, BK, CQ + Custom)
+                VStack(spacing: 8) {
+                    Text("Configure CW ProSigns for TX quick-insert chips, RX highlighting, and End-of-Turn multi-line chat bubble splitting.")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+
+                    List {
+                        ForEach($vm.proSigns) { $ps in
+                            HStack(spacing: 8) {
+                                Toggle("", isOn: $ps.enabled)
+                                    .labelsHidden()
+                                    .toggleStyle(.checkbox)
+                                    .onChange(of: ps.enabled) { _ in vm.saveSettings() }
+
+                                TextField("Code", text: $ps.code)
+                                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                    .frame(width: 48)
+                                    .onChange(of: ps.code) { newVal in
+                                        ps.code = newVal.uppercased()
+                                        vm.saveSettings()
+                                    }
+
+                                TextField("Meaning / Label", text: $ps.meaning)
+                                    .font(.system(size: 11))
+                                    .onChange(of: ps.meaning) { _ in vm.saveSettings() }
+
+                                TextField("Fmt", text: $ps.formattedToken)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .frame(width: 54)
+                                    .onChange(of: ps.formattedToken) { _ in vm.saveSettings() }
+
+                                Toggle("Turn End", isOn: $ps.isEndOfTurn)
+                                    .toggleStyle(.checkbox)
+                                    .font(.system(size: 10))
+                                    .onChange(of: ps.isEndOfTurn) { _ in vm.saveSettings() }
+
+                                Button(action: { vm.deleteProSign(id: ps.id) }) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(.red.opacity(0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Delete ProSign")
+                            }
+                        }
+                    }
+                    .listStyle(.inset)
+
+                    // Add Custom ProSign row
+                    HStack(spacing: 6) {
+                        TextField("Code (e.g. CL)", text: $newProSignCode)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 82)
+                        TextField("Meaning (e.g. Closing Station)", text: $newProSignMeaning)
+                            .font(.system(size: 11))
+                        TextField("Token", text: $newProSignToken)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 58)
+                        Toggle("Turn End", isOn: $newProSignEndOfTurn)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 10))
+                        Button("Add") {
+                            vm.addProSign(
+                                code: newProSignCode,
+                                meaning: newProSignMeaning,
+                                formattedToken: newProSignToken,
+                                isEndOfTurn: newProSignEndOfTurn
+                            )
+                            newProSignCode = ""
+                            newProSignMeaning = ""
+                            newProSignToken = ""
+                            newProSignEndOfTurn = false
+                        }
+                        .controlSize(.small)
+                        .disabled(newProSignCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
+                .tabItem { Label("ProSigns", systemImage: "character.textbox") }
+                .tag(3)
+
+                // Tab 4: OrdnanceOS Team Integration & Bug Reporting
                 Form {
                     Section("OrdnanceOS Team Node (Scaffold)") {
                         Toggle("Sync with OrdnanceOS Team Node", isOn: $vm.ordnanceSyncEnabled)
@@ -218,12 +402,6 @@ struct SettingsView: View {
                         }
                     }
 
-                    Section("Architecture Hook") {
-                        Text("Backed by core/net/OrdnanceSyncClient (C++20) — ready to bind to OrdnanceOS mesh / TAK / shared field logbook transport once finalized.")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(.secondary)
-                    }
-
                     Section("Bug Reports & Diagnostics") {
                         HStack(spacing: 10) {
                             Button("Report Issue on GitHub") {
@@ -241,11 +419,11 @@ struct SettingsView: View {
                 }
                 .formStyle(.grouped)
                 .tabItem { Label("OrdnanceOS", systemImage: "network") }
-                .tag(3)
+                .tag(4)
             }
             .padding(8)
         }
-        .frame(width: 540, height: 420)
+        .frame(width: 610, height: 490)
         .background(Color(red: 0.045, green: 0.058, blue: 0.088))
         .preferredColorScheme(.dark)
     }

@@ -98,6 +98,27 @@ struct TxQueueItemModel: Identifiable, Equatable {
     }
 }
 
+/// @brief Configurable amateur radio CW ProSign entry persisted in UserDefaults and synced to `libkilocw_core`.
+struct ProSignItem: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var code: String
+    var meaning: String
+    var formattedToken: String
+    var isEndOfTurn: Bool
+    var enabled: Bool = true
+
+    static let defaults: [ProSignItem] = [
+        ProSignItem(code: "BT", meaning: "Break / New Paragraph", formattedToken: "=...=", isEndOfTurn: false),
+        ProSignItem(code: "EE", meaning: "Signing Off / End of Contact", formattedToken: "EE", isEndOfTurn: true),
+        ProSignItem(code: "AR", meaning: "End of Message", formattedToken: "+", isEndOfTurn: true),
+        ProSignItem(code: "SK", meaning: "End of Work", formattedToken: "SK", isEndOfTurn: true),
+        ProSignItem(code: "KN", meaning: "Go Ahead Specific Station", formattedToken: "KN", isEndOfTurn: true),
+        ProSignItem(code: "K", meaning: "Invitation to Transmit (Over)", formattedToken: "K", isEndOfTurn: true),
+        ProSignItem(code: "BK", meaning: "Break-In", formattedToken: "BK", isEndOfTurn: false),
+        ProSignItem(code: "CQ", meaning: "General Call", formattedToken: "CQ", isEndOfTurn: false),
+    ]
+}
+
 /// @brief Grouping dimensions supported in `QsoLoggerView`'s collapsible QSL log accordion.
 enum QsoGroupMode: String, CaseIterable, Identifiable {
     /// @brief Group logged QSOs chronologically by UTC date (`YYYY-MM-DD`, newest first).
@@ -377,10 +398,28 @@ final class EngineViewModel: ObservableObject {
 
     /// @brief Controls presentation of the modal `SettingsView` sheet (`Cmd+,`).
     @Published var showSettingsSheet: Bool = false
-    /// @brief Operator's own station callsign persisted in `UserDefaults`.
+    /// @brief Operator's own station callsign persisted in `UserDefaults` (`<STATION_CALLSIGN>`).
     @Published var myCallsign: String = ""
-    /// @brief Operator's Maidenhead grid square persisted in `UserDefaults`.
+    /// @brief Operator full name persisted in `UserDefaults` (`<OPERATOR>`).
+    @Published var myOperatorName: String = ""
+    /// @brief Operator's Maidenhead grid square persisted in `UserDefaults` (`<MY_GRIDSQUARE>`).
     @Published var myGridSquare: String = ""
+    /// @brief Operator city & state / QTH persisted in `UserDefaults`.
+    @Published var myQth: String = ""
+    /// @brief Primary transceiver / rig persisted in `UserDefaults` (`<MY_RIG>`).
+    @Published var myRig: String = ""
+    /// @brief Primary antenna description persisted in `UserDefaults`.
+    @Published var myAntenna: String = ""
+    /// @brief Transmit power in Watts persisted in `UserDefaults` (`<TX_PWR>`).
+    @Published var myTxPower: String = "5"
+    /// @brief Operator CQ Zone (`<MY_CQ_ZONE>`).
+    @Published var myCqZone: String = ""
+    /// @brief Operator ITU Zone (`<MY_ITU_ZONE>`).
+    @Published var myItuZone: String = ""
+    /// @brief Display timezone preference (`"UTC"` default, or `"LOCAL"`).
+    @Published var timezoneMode: String = "UTC"
+    /// @brief Configurable CW ProSigns list persisted in `UserDefaults` and synced to `ChatTranscript`.
+    @Published var proSigns: [ProSignItem] = ProSignItem.defaults
     /// @brief Enables the OrdnanceOS team/mesh sync client scaffold.
     @Published var ordnanceSyncEnabled: Bool = false
     /// @brief Target OrdnanceOS team node endpoint URL.
@@ -557,15 +596,30 @@ final class EngineViewModel: ObservableObject {
             kilocw_set_farnsworth_wpm(handle, farnsworthWpm)
         }
         if let call = d.string(forKey: "kilocw.myCallsign") { myCallsign = call }
+        if let name = d.string(forKey: "kilocw.myOperatorName") { myOperatorName = name }
         if let grid = d.string(forKey: "kilocw.myGridSquare") { myGridSquare = grid }
+        if let qth = d.string(forKey: "kilocw.myQth") { myQth = qth }
+        if let rig = d.string(forKey: "kilocw.myRig") { myRig = rig }
+        if let ant = d.string(forKey: "kilocw.myAntenna") { myAntenna = ant }
+        if let pwr = d.string(forKey: "kilocw.myTxPower") { myTxPower = pwr }
+        if let cq = d.string(forKey: "kilocw.myCqZone") { myCqZone = cq }
+        if let itu = d.string(forKey: "kilocw.myItuZone") { myItuZone = itu }
+        if let tz = d.string(forKey: "kilocw.timezoneMode"), !tz.isEmpty { timezoneMode = tz }
+        if let psData = d.data(forKey: "kilocw.proSigns"),
+           let decoded = try? JSONDecoder().decode([ProSignItem].self, from: psData),
+           !decoded.isEmpty {
+            proSigns = decoded
+        }
         if let path = d.string(forKey: "kilocw.logPath"), !path.isEmpty { logFilePath = path }
         ordnanceSyncEnabled = d.bool(forKey: "kilocw.ordnance.enabled")
         if let ep = d.string(forKey: "kilocw.ordnance.endpoint"), !ep.isEmpty { ordnanceEndpointUrl = ep }
         if let node = d.string(forKey: "kilocw.ordnance.nodeCall") { ordnanceNodeCallsign = node }
         if let ch = d.string(forKey: "kilocw.ordnance.channel"), !ch.isEmpty { ordnanceTeamChannel = ch }
+
+        applyStationProfileAndProSigns()
     }
 
-    /// @brief Persists all operator configuration to `UserDefaults` and synchronizes live engine state (log path, gate, Farnsworth, OrdnanceOS).
+    /// @brief Persists all operator configuration to `UserDefaults` and synchronizes live engine state (station profile, ProSigns, log path, gate, Farnsworth, OrdnanceOS).
     func saveSettings() {
         let d = UserDefaults.standard
         d.set(sidetonePresetHz, forKey: "kilocw.defaultSidetoneHz")
@@ -574,7 +628,18 @@ final class EngineViewModel: ObservableObject {
         d.set(keyerPresenceGateEnabled, forKey: "kilocw.presenceGate")
         d.set(farnsworthWpm, forKey: "kilocw.farnsworthWpm")
         d.set(myCallsign.uppercased(), forKey: "kilocw.myCallsign")
+        d.set(myOperatorName, forKey: "kilocw.myOperatorName")
         d.set(myGridSquare.uppercased(), forKey: "kilocw.myGridSquare")
+        d.set(myQth, forKey: "kilocw.myQth")
+        d.set(myRig, forKey: "kilocw.myRig")
+        d.set(myAntenna, forKey: "kilocw.myAntenna")
+        d.set(myTxPower, forKey: "kilocw.myTxPower")
+        d.set(myCqZone, forKey: "kilocw.myCqZone")
+        d.set(myItuZone, forKey: "kilocw.myItuZone")
+        d.set(timezoneMode, forKey: "kilocw.timezoneMode")
+        if let psData = try? JSONEncoder().encode(proSigns) {
+            d.set(psData, forKey: "kilocw.proSigns")
+        }
         d.set(logFilePath, forKey: "kilocw.logPath")
         d.set(ordnanceSyncEnabled, forKey: "kilocw.ordnance.enabled")
         d.set(ordnanceEndpointUrl, forKey: "kilocw.ordnance.endpoint")
@@ -587,8 +652,54 @@ final class EngineViewModel: ObservableObject {
             _ = logFilePath.withCString { kilocw_set_log_path(handle, $0) }
             reloadQsoState()
         }
+        applyStationProfileAndProSigns()
         applyOrdnanceConfig()
         refreshKeyerStatus()
+    }
+
+    /// @brief Pushes operator StationProfile (ADIF auto-populate) and End-of-Turn ProSigns down to `libkilocw_core`.
+    func applyStationProfileAndProSigns() {
+        var sp = KiloCWStationProfile()
+        writeCString(myCallsign.uppercased(), to: &sp.station_callsign)
+        writeCString(myOperatorName, to: &sp.operator_name)
+        writeCString(myGridSquare.uppercased(), to: &sp.my_gridsquare)
+        writeCString(myQth, to: &sp.my_qth)
+        let fullRig = myAntenna.isEmpty ? myRig : (myRig.isEmpty ? myAntenna : "\(myRig) • \(myAntenna)")
+        writeCString(fullRig, to: &sp.my_rig)
+        writeCString(myAntenna, to: &sp.my_antenna)
+        writeCString(myTxPower, to: &sp.tx_pwr)
+        writeCString(myCqZone, to: &sp.my_cq_zone)
+        writeCString(myItuZone, to: &sp.my_itu_zone)
+        writeCString(timezoneMode, to: &sp.timezone_mode)
+        kilocw_set_station_profile(handle, &sp)
+
+        let turnMarkers = proSigns
+            .filter { $0.enabled && $0.isEndOfTurn }
+            .map { $0.code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .filter { !$0.isEmpty }
+            .joined(separator: ",")
+        turnMarkers.withCString { kilocw_set_end_of_turn_prosigns(handle, $0) }
+    }
+
+    /// @brief Appends a new custom ProSign entry, persists settings, and updates chat turn markers.
+    func addProSign(code: String, meaning: String, formattedToken: String, isEndOfTurn: Bool) {
+        let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !cleanCode.isEmpty else { return }
+        let fmt = formattedToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        proSigns.append(ProSignItem(
+            code: cleanCode,
+            meaning: meaning.trimmingCharacters(in: .whitespacesAndNewlines),
+            formattedToken: fmt.isEmpty ? cleanCode : fmt,
+            isEndOfTurn: isEndOfTurn,
+            enabled: true
+        ))
+        saveSettings()
+    }
+
+    /// @brief Deletes a ProSign entry by ID, persists settings, and updates chat turn markers.
+    func deleteProSign(id: UUID) {
+        proSigns.removeAll(where: { $0.id == id })
+        saveSettings()
     }
 
     /// @brief Marshals OrdnanceOS sync configuration into a `KiloCWOrdnanceConfig` struct and applies it to `libkilocw_core`.
@@ -1074,12 +1185,14 @@ final class EngineViewModel: ObservableObject {
 
     /// @brief Exports the current ephemeral session chat transcript to a color-coded multi-page PDF via `PdfTranscriptExporter`.
     func exportChatPdf() {
+        let stationMeta = [myOperatorName, myQth, myRig].filter { !$0.isEmpty }.joined(separator: " • ")
         if let msg = PdfTranscriptExporter.export(
             messages: chatMessages,
             recentQsos: recentQsos,
             utcDate: utcDate,
             stationCallsign: myCallsign,
             gridSquare: myGridSquare,
+            operatorSummary: stationMeta,
             freqMhz: stickyFreqMhz,
             band: derivedBand,
             lockHz: lockFreqHz
@@ -1100,25 +1213,29 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    // MARK: - TX Compose, Keyer Presence Gate & Dual-Stage Esc
+    // MARK: - Permanent TX Compose Bar, Keyer Presence Gate & Dual-Stage Esc
 
-    /// @brief Toggles the inline bottom TX bar (`Cmd+I` / `Ctrl+I`) and triggers keyboard focus when unlocked.
-    func toggleTxPane() {
-        isTxPaneOpen.toggle()
-        if isTxPaneOpen && isTextTxUnlocked {
+    /// @brief Focuses the cursor inside the permanent bottom TX entry bar (`Cmd+I` / `Ctrl+I`).
+    func focusTxCompose() {
+        isTxPaneOpen = true
+        if isTextTxUnlocked {
             txFocusTrigger += 1
         }
     }
 
-    /// @brief Implements the dual-stage `Esc` safety workflow:
-    ///        - Stage 1 (when TX compose bar is open): hides the TX bar and returns focus to the main window
-    ///          while allowing any active FIFO transmission to finish draining cleanly.
-    ///        - Stage 2 (when TX compose bar is already closed and TX is active): immediately aborts active
-    ///          keying, flushes the remaining FIFO queue, and sends key-up + `0x18` hardware buffer-clear.
+    /// @brief Legacy menu alias forwarding `Cmd+I` to focus the permanent bottom TX bar.
+    func toggleTxPane() {
+        focusTxCompose()
+    }
+
+    /// @brief Implements the dual-stage `Esc` safety workflow for the permanent bottom TX bar:
+    ///        - Stage 1 (when a text field holds keyboard focus): releases focus while letting active FIFO TX finish.
+    ///        - Stage 2 (when no text field holds focus and TX is active): immediately aborts keying + sends `0x18`.
     /// @return `true` if `Esc` performed an action and should be consumed by the key monitor; `false` otherwise.
     func handleEscapeKey() -> Bool {
-        if isTxPaneOpen {
-            isTxPaneOpen = false
+        let firstResp = NSApp.keyWindow?.firstResponder
+        let isEditing = (firstResp is NSTextView) || (firstResp is NSTextField)
+        if isEditing {
             NSApp.keyWindow?.makeFirstResponder(nil)
             return true
         }

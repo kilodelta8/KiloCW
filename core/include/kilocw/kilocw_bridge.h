@@ -165,6 +165,20 @@ typedef struct KiloCWQsoRecord {
     char notes[1024];   // ADIF 3.1.4 <NOTES> chat transcript
 } KiloCWQsoRecord;
 
+/// @brief C-compatible mirror of `kilocw::StationProfile` for ADIF 3.1.4 auto-population.
+typedef struct KiloCWStationProfile {
+    char station_callsign[32];
+    char operator_name[64];
+    char my_gridsquare[16];
+    char my_qth[96];
+    char my_rig[96];
+    char my_antenna[96];
+    char tx_pwr[16];
+    char my_cq_zone[8];
+    char my_itu_zone[8];
+    char timezone_mode[16];
+} KiloCWStationProfile;
+
 /// @brief C-compatible mirror of `kilocw::net::OrdnanceSyncConfig` for team sync configuration.
 typedef struct KiloCWOrdnanceConfig {
     /// @brief Master enable flag for OrdnanceOS team sync.
@@ -639,6 +653,12 @@ size_t kilocw_get_ordnance_sync_status(const KiloCWEngineHandle* handle,
 /// @param handle Valid engine handle.
 /// @return `true` if ready or connected; `false` on error.
 bool kilocw_test_ordnance_sync(KiloCWEngineHandle* handle);
+
+/// @brief Updates operator/station profile defaults auto-populated into ADIF 3.1.4 QSO records.
+void kilocw_set_station_profile(KiloCWEngineHandle* handle, const KiloCWStationProfile* profile);
+
+/// @brief Sets comma-separated uppercase End-of-Turn ProSign tokens (e.g. `"K,KN,AR,SK,EE"`) for multi-line RX bubbles.
+void kilocw_set_end_of_turn_prosigns(KiloCWEngineHandle* handle, const char* csv_markers);
 
 // Diagnostic Error Reporting (GitHub Issues & Maintainer Email)
 

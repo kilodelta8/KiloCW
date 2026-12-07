@@ -69,6 +69,7 @@ constexpr int kIdComboComPort = 1007;
 constexpr int kIdBtnConnectKeyer = 1008;
 constexpr int kIdBtnSimKeyer = 1009;
 constexpr int kIdBtnToggleQsl = 1010;
+constexpr int kIdBtnSnapPitch = 1011;
 
 // Chat & Inline TX Bar Control IDs
 constexpr int kIdEditTxInput = 1101;
@@ -249,7 +250,7 @@ public:
         hwnd_ = ::CreateWindowExW(
             0,
             wc.lpszClassName,
-            L"KiloCW v0.1.6-alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger",
+            L"KiloCW v0.1.7-alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger",
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760,
             nullptr, create_menu_bar(), hInst, this);
@@ -406,6 +407,7 @@ private:
         }
         ::SendMessageW(combo_pitch_, CB_SETCURSEL, 6, 0);  // 700 Hz default
 
+        btn_snap_ = make_ctrl(L"BUTTON", L"SNAP", BS_PUSHBUTTON, kIdBtnSnapPitch, ui_font_);
         btn_test_ = make_ctrl(L"BUTTON", L"Test Sig", BS_PUSHBUTTON, kIdBtnTestSignal, ui_font_);
         combo_com_ = make_ctrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, kIdComboComPort, ui_font_);
         btn_keyer_ = make_ctrl(L"BUTTON", L"Connect COM", BS_PUSHBUTTON, kIdBtnConnectKeyer, ui_font_);
@@ -416,7 +418,7 @@ private:
         btn_clear_chat_ = make_ctrl(L"BUTTON", L"Clear Chat", BS_PUSHBUTTON, kIdBtnClearChat, ui_font_);
         btn_print_pdf_ = make_ctrl(L"BUTTON", L"Export PDF / Print", BS_PUSHBUTTON, kIdBtnPrintPdf, ui_font_);
 
-        // Inline bottom TX bar (Ctrl+I; hidden initially until operator opens it)
+        // Permanent bottom TX bar (always visible; grayed out/disabled until a USB keyer or simulator connects)
         edit_tx_ = make_ctrl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, kIdEditTxInput, mono_font_);
         orig_tx_edit_proc_ = reinterpret_cast<WNDPROC>(
             ::SetWindowLongPtrW(edit_tx_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KiloCwWin32App::tx_edit_subclass_proc)));
@@ -424,15 +426,20 @@ private:
         chk_sait_ = make_ctrl(L"BUTTON", L"SAIT", BS_AUTOCHECKBOX, kIdChkSait, ui_font_);
         btn_tx_send_ = make_ctrl(L"BUTTON", L"Send", BS_PUSHBUTTON, kIdBtnTxSend, ui_font_);
         btn_tx_abort_ = make_ctrl(L"BUTTON", L"ABORT (Esc)", BS_PUSHBUTTON, kIdBtnTxAbort, ui_font_);
-        show_tx_bar_controls(false);
+        update_tx_bar_enabled();
 
         // Right-hand QSL & ADIF 3.1.4 logger controls
         lbl_qsl_title_ = make_ctrl(L"STATIC", L"QSL / ADIF 3.1.4 LOGGER", 0, 0, ui_font_);
         edit_call_ = make_ctrl(L"EDIT", L"", WS_BORDER | ES_UPPERCASE | ES_AUTOHSCROLL, kIdEditCallsign, mono_font_);
         ::SendMessageW(edit_call_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"CALLSIGN (e.g. W1AW)"));
         edit_freq_ = make_ctrl(L"EDIT", L"7.030", WS_BORDER | ES_AUTOHSCROLL, kIdEditFreq, mono_font_);
-        edit_rst_s_ = make_ctrl(L"EDIT", L"599", WS_BORDER | ES_AUTOHSCROLL, kIdEditRstSent, mono_font_);
         edit_rst_r_ = make_ctrl(L"EDIT", L"599", WS_BORDER | ES_AUTOHSCROLL, kIdEditRstRcvd, mono_font_);
+        edit_rst_s_ = make_ctrl(L"EDIT", L"599", WS_BORDER | ES_AUTOHSCROLL, kIdEditRstSent, mono_font_);
+        orig_rst_proc_ = reinterpret_cast<WNDPROC>(
+            ::SetWindowLongPtrW(edit_rst_r_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KiloCwWin32App::smart_rst_subclass_proc)));
+        ::SetWindowLongPtrW(edit_rst_r_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        (void)::SetWindowLongPtrW(edit_rst_s_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KiloCwWin32App::smart_rst_subclass_proc));
+        ::SetWindowLongPtrW(edit_rst_s_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         edit_contest_ = make_ctrl(L"EDIT", L"", WS_BORDER | ES_UPPERCASE | ES_AUTOHSCROLL, kIdEditContest, mono_font_);
         ::SendMessageW(edit_contest_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"CONTEST / POTA (optional)"));
         edit_notes_ = make_ctrl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, kIdEditNotes, ui_font_);
@@ -512,46 +519,44 @@ private:
         const int w = std::max<int>(640, rc.right - rc.left);
         const int h = std::max<int>(480, rc.bottom - rc.top);
 
-        // Top bar layout (y = 8, height = 28)
+        // Top bar layout (y = 9, fixed-shape 46x26 SNAP button, NO duplicate horizontal level meter)
         int x = 10;
-        ::MoveWindow(combo_audio_, x, 9, 250, 260, TRUE); x += 256;
-        ::MoveWindow(btn_audio_, x, 9, 86, 26, TRUE); x += 92;
-        ::MoveWindow(btn_mon_, x, 9, 76, 26, TRUE); x += 80;
-        ::MoveWindow(slider_mon_, x, 9, 80, 26, TRUE); x += 86;
-        ::MoveWindow(combo_pitch_, x, 9, 76, 220, TRUE); x += 82;
-        ::MoveWindow(btn_test_, x, 9, 72, 26, TRUE); x += 78;
-        ::MoveWindow(combo_com_, x, 9, 130, 220, TRUE); x += 136;
-        ::MoveWindow(btn_keyer_, x, 9, 96, 26, TRUE); x += 102;
-        ::MoveWindow(btn_sim_keyer_, x, 9, 80, 26, TRUE);
-        ::MoveWindow(btn_qsl_toggle_, std::max(x + 86, w - 96), 9, 86, 26, TRUE);
+        ::MoveWindow(combo_audio_, x, 9, 220, 260, TRUE); x += 226;
+        ::MoveWindow(btn_audio_, x, 9, 78, 26, TRUE); x += 84;
+        ::MoveWindow(btn_mon_, x, 9, 72, 26, TRUE); x += 76;
+        ::MoveWindow(slider_mon_, x, 9, 70, 26, TRUE); x += 76;
+        ::MoveWindow(combo_pitch_, x, 9, 74, 220, TRUE); x += 78;
+        ::MoveWindow(btn_snap_, x, 9, 46, 26, TRUE); x += 52;
+        ::MoveWindow(btn_test_, x, 9, 68, 26, TRUE); x += 74;
+        ::MoveWindow(combo_com_, x, 9, 124, 220, TRUE); x += 130;
+        ::MoveWindow(btn_keyer_, x, 9, 92, 26, TRUE); x += 98;
+        ::MoveWindow(btn_sim_keyer_, x, 9, 76, 26, TRUE);
+        ::MoveWindow(btn_qsl_toggle_, std::max(x + 82, w - 94), 9, 84, 26, TRUE);
 
         // Compute left workspace width depending on collapsible QSL pane visibility.
         const int qsl_w = qsl_visible_ ? kQslPaneWidth : 0;
         const int left_w = std::max(360, w - qsl_w - 16);
 
-        // Waterfall + vertical level strip rects (rendered via Direct2D)
-        level_rect_ = { 8, kTopBarHeight + 6, 8 + kLevelStripWidth, kTopBarHeight + 6 + kWfHeight };
-        wf_rect_ = { level_rect_.right + 6, kTopBarHeight + 6, left_w, kTopBarHeight + 6 + kWfHeight };
+        // Waterfall + single vertical incoming audio level strip docked immediately to the RIGHT of the waterfall
+        wf_rect_ = { 8, kTopBarHeight + 6, left_w - kLevelStripWidth - 6, kTopBarHeight + 6 + kWfHeight };
+        level_rect_ = { wf_rect_.right + 6, kTopBarHeight + 6, left_w, kTopBarHeight + 6 + kWfHeight };
 
         // Chat toolbar & chat canvas rects
         const int chat_tb_y = wf_rect_.bottom + 6;
         ::MoveWindow(btn_clear_chat_, 8, chat_tb_y, 88, 24, TRUE);
         ::MoveWindow(btn_print_pdf_, 102, chat_tb_y, 136, 24, TRUE);
 
-        const int tx_h = tx_bar_open_ ? kTxBarHeight : 0;
         const int chat_top = chat_tb_y + kChatToolbarHeight;
-        const int chat_bottom = std::max(chat_top + 80, h - kStatusBarHeight - tx_h - 8);
+        const int chat_bottom = std::max(chat_top + 80, h - kStatusBarHeight - kTxBarHeight - 8);
         chat_rect_ = { 8, chat_top, left_w, chat_bottom };
 
-        // Inline rectangular TX bar docked cleanly at the bottom of the chat pane (Ctrl+I)
-        if (tx_bar_open_) {
-            const int ty = chat_bottom + 4;
-            const int edit_w = std::max(140, left_w - 246);
-            ::MoveWindow(edit_tx_, 8, ty, edit_w, 28, TRUE);
-            ::MoveWindow(chk_sait_, 14 + edit_w, ty + 2, 58, 24, TRUE);
-            ::MoveWindow(btn_tx_send_, 76 + edit_w, ty, 64, 28, TRUE);
-            ::MoveWindow(btn_tx_abort_, 144 + edit_w, ty, 102, 28, TRUE);
-        }
+        // Permanent rectangular TX bar docked cleanly at the bottom of the chat pane
+        const int ty = chat_bottom + 4;
+        const int edit_w = std::max(140, left_w - 246);
+        ::MoveWindow(edit_tx_, 8, ty, edit_w, 28, TRUE);
+        ::MoveWindow(chk_sait_, 14 + edit_w, ty + 2, 58, 24, TRUE);
+        ::MoveWindow(btn_tx_send_, 76 + edit_w, ty, 64, 28, TRUE);
+        ::MoveWindow(btn_tx_abort_, 144 + edit_w, ty, 102, 28, TRUE);
 
         // Right-hand QSL / ADIF 3.1.4 logger pane
         const int qx = left_w + 10;
@@ -658,6 +663,7 @@ private:
                     if (p.is_espressif_esp32s3 && serial_keyer_.open_port(p.port_name, true, 115200)) {
                         engine_.set_external_keyer(&serial_keyer_);
                         ::SetWindowTextW(btn_keyer_, L"Disconnect");
+                        update_tx_bar_enabled();
                         status_text_ = "Connected: " + serial_keyer_.firmware_banner() + " (" + p.port_name + ")";
                         break;
                     }
@@ -681,28 +687,29 @@ private:
         ::InvalidateRect(hwnd_, &wf_rect_, FALSE);
     }
 
-    /// @brief Shows or hides the inline bottom TX bar (`Ctrl+I`).
-    void show_tx_bar_controls(bool show) {
-        const int sw = show ? SW_SHOW : SW_HIDE;
-        for (HWND c : { edit_tx_, chk_sait_, btn_tx_send_, btn_tx_abort_ }) {
-            ::ShowWindow(c, sw);
-        }
+    /// @brief Enables or grays out the permanent bottom TX entry bar based on USB/Simulated keyer presence.
+    void update_tx_bar_enabled() {
+        const BOOL unlocked = engine_.is_text_tx_unlocked() ? TRUE : FALSE;
+        ::EnableWindow(edit_tx_, unlocked);
+        ::EnableWindow(chk_sait_, unlocked);
+        ::EnableWindow(btn_tx_send_, unlocked);
+        ::EnableWindow(btn_tx_abort_, (unlocked || engine_.tx_is_transmitting()) ? TRUE : FALSE);
+        ::SendMessageW(
+            edit_tx_, EM_SETCUEBANNER, TRUE,
+            reinterpret_cast<LPARAM>(unlocked
+                ? L"Type CW text and press Enter to transmit / stack FIFO…"
+                : L"Connect USB Keyer to Enable Text TX"));
     }
 
-    /// @brief Toggles the inline rectangular TX compose bar docked at the bottom of the chat-room pane (`Ctrl+I`).
+    /// @brief Focuses the cursor inside the permanent bottom TX entry bar (`Ctrl+I`).
     void toggle_tx_bar() {
+        update_tx_bar_enabled();
         if (!engine_.is_text_tx_unlocked()) {
-            status_text_ = "Manual Key Mode: Connect USB Keyer or toggle 'Sim Keyer' to unlock inline TX";
+            status_text_ = "Connect USB Keyer to Enable Text TX (or toggle Sim Keyer)";
             ::InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
-        tx_bar_open_ = !tx_bar_open_;
-        show_tx_bar_controls(tx_bar_open_);
-        layout_controls();
-        if (tx_bar_open_) {
-            ::SetFocus(edit_tx_);
-        }
-        ::InvalidateRect(hwnd_, nullptr, FALSE);
+        ::SetFocus(edit_tx_);
     }
 
     /// @brief Toggles the collapsible right-hand QSL / ADIF 3.1.4 logger pane (`Ctrl+L`).
@@ -713,14 +720,10 @@ private:
         ::InvalidateRect(hwnd_, nullptr, FALSE);
     }
 
-    /// @brief Dual-stage `Esc`: hides inline TX bar first (letting FIFO finish), or aborts TX immediately if closed.
+    /// @brief Dual-stage `Esc`: releases TX field focus first (letting FIFO finish), or aborts TX immediately.
     bool handle_escape_key() {
-        if (tx_bar_open_) {
-            tx_bar_open_ = false;
-            show_tx_bar_controls(false);
-            layout_controls();
+        if (::GetFocus() == edit_tx_) {
             ::SetFocus(hwnd_);
-            ::InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
         }
         if (engine_.tx_is_transmitting()) {
@@ -1048,6 +1051,43 @@ private:
         ::ShellExecuteW(hwnd_, L"open", to_wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
+    /// @brief Subclass procedure for RST Rcvd & RST Sent providing N/n->9 cut numbers, digit-by-digit selection, and auto-tabbing.
+    static LRESULT CALLBACK smart_rst_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = reinterpret_cast<KiloCwWin32App*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self) {
+            const bool is_rcvd = (hwnd == self->edit_rst_r_);
+            int& idx = is_rcvd ? self->rst_r_idx_ : self->rst_s_idx_;
+            HWND next_ctrl = is_rcvd ? self->edit_rst_s_ : self->edit_notes_;
+            if (msg == WM_SETFOCUS) {
+                LRESULT r = ::CallWindowProcW(self->orig_rst_proc_, hwnd, msg, wp, lp);
+                idx = 0;
+                ::SendMessageW(hwnd, EM_SETSEL, 0, 1);
+                return r;
+            }
+            if (msg == WM_CHAR) {
+                wchar_t ch = static_cast<wchar_t>(wp);
+                if (ch == L'n' || ch == L'N') ch = L'9';
+                if (ch >= L'1' && ch <= L'9') {
+                    std::wstring cur = to_wide(get_edit_text_utf8(hwnd));
+                    if (cur.size() < 3) cur = L"599";
+                    idx = std::clamp(idx, 0, 2);
+                    cur[static_cast<size_t>(idx)] = ch;
+                    ::SetWindowTextW(hwnd, cur.c_str());
+                    if (idx < 2) {
+                        ++idx;
+                        ::SendMessageW(hwnd, EM_SETSEL, idx, idx + 1);
+                    } else {
+                        idx = 0;
+                        ::SetFocus(next_ctrl);
+                    }
+                    return 0;
+                }
+            }
+            return ::CallWindowProcW(self->orig_rst_proc_, hwnd, msg, wp, lp);
+        }
+        return ::DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
     /// @brief Subclass procedure for the inline TX Edit control supporting Enter FIFO send and SAIT live character TX.
     static LRESULT CALLBACK tx_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto* self = reinterpret_cast<KiloCwWin32App*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -1181,6 +1221,12 @@ private:
                     if (sel >= 0 && sel < 8) {
                         set_lock_frequency(kPresets[sel]);
                     }
+                } else if (id == kIdBtnSnapPitch) {
+                    static constexpr float kPresets[] = { 200, 300, 400, 500, 600, 650, 700, 750 };
+                    const int sel = static_cast<int>(::SendMessageW(combo_pitch_, CB_GETCURSEL, 0, 0));
+                    if (sel >= 0 && sel < 8) {
+                        set_lock_frequency(kPresets[sel]);
+                    }
                 } else if (id == kIdBtnTestSignal) {
                     const bool next = !engine_.is_test_signal_enabled();
                     if (next) {
@@ -1198,6 +1244,7 @@ private:
                         engine_.set_external_keyer(nullptr);
                         serial_keyer_.close();
                         ::SetWindowTextW(btn_keyer_, L"Connect COM");
+                        update_tx_bar_enabled();
                         status_text_ = "COM Keyer Disconnected";
                     } else {
                         const int sel = static_cast<int>(::SendMessageW(combo_com_, CB_GETCURSEL, 0, 0));
@@ -1206,6 +1253,7 @@ private:
                             if (serial_keyer_.open_port(port.port_name, false, 115200)) {
                                 engine_.set_external_keyer(&serial_keyer_);
                                 ::SetWindowTextW(btn_keyer_, L"Disconnect");
+                                update_tx_bar_enabled();
                                 status_text_ = "Keyer Connected: " + serial_keyer_.firmware_banner();
                             } else {
                                 status_text_ = "COM Error: " + serial_keyer_.last_error();
@@ -1217,7 +1265,8 @@ private:
                     const bool next = !engine_.is_simulated_kilocw_keyer();
                     engine_.set_simulated_kilocw_keyer(next);
                     ::SetWindowTextW(btn_sim_keyer_, next ? L"Sim ON" : L"Sim Keyer");
-                    status_text_ = next ? "Simulated KiloCW Keyer Active (Ctrl+I TX unlocked)" : "Simulated Keyer Disabled";
+                    update_tx_bar_enabled();
+                    status_text_ = next ? "Simulated KiloCW Keyer Active (Text TX unlocked)" : "Simulated Keyer Disabled";
                 } else if (id == kIdBtnToggleQsl || id == kIdMenuToggleQsl) {
                     toggle_qsl_pane();
                 } else if (id == kIdMenuToggleTx) {
@@ -1280,10 +1329,13 @@ private:
     HBRUSH brush_panel_ = nullptr;
     HBRUSH brush_input_ = nullptr;
     WNDPROC orig_tx_edit_proc_ = nullptr;
+    WNDPROC orig_rst_proc_ = nullptr;
+    int rst_r_idx_ = 0;
+    int rst_s_idx_ = 0;
 
     // Controls
     HWND combo_audio_ = nullptr, btn_audio_ = nullptr, btn_mon_ = nullptr, slider_mon_ = nullptr;
-    HWND combo_pitch_ = nullptr, btn_test_ = nullptr, combo_com_ = nullptr, btn_keyer_ = nullptr;
+    HWND combo_pitch_ = nullptr, btn_snap_ = nullptr, btn_test_ = nullptr, combo_com_ = nullptr, btn_keyer_ = nullptr;
     HWND btn_sim_keyer_ = nullptr, btn_qsl_toggle_ = nullptr;
     HWND btn_clear_chat_ = nullptr, btn_print_pdf_ = nullptr;
     HWND edit_tx_ = nullptr, chk_sait_ = nullptr, btn_tx_send_ = nullptr, btn_tx_abort_ = nullptr;

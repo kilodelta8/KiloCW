@@ -31,6 +31,13 @@ public:
     /// @return `true` if the path was initialized/loaded successfully; `false` on I/O failure.
     bool set_log_path(const std::string& path);
 
+    /// @brief Configures operator/station defaults auto-populated into every newly logged ADIF 3.1.4 record.
+    /// @param profile Station profile (`STATION_CALLSIGN`, `OPERATOR`, `MY_GRIDSQUARE`, `MY_RIG`, `TX_PWR`, zones).
+    void set_station_profile(const StationProfile& profile) { station_profile_ = profile; }
+
+    /// @brief Returns the active station profile used to auto-populate ADIF 3.1.4 station fields.
+    const StationProfile& station_profile() const noexcept { return station_profile_; }
+
     /// @brief Returns the currently configured persistent logbook path.
     /// @return Reference to the active logbook path string (empty if unset).
     const std::string& log_path() const noexcept { return log_path_; }
@@ -133,6 +140,8 @@ private:
     std::string log_path_;
     /// @brief Chronological in-memory store of logged QSO records.
     std::vector<QsoRecord> records_;
+    /// @brief Operator & station profile auto-populated into exported ADIF 3.1.4 records.
+    StationProfile station_profile_;
 };
 
 }  // namespace kilocw::adif

@@ -16,7 +16,7 @@
 namespace kilocw {
 
 /// @brief Semantic version string for the KiloCW core library.
-inline constexpr const char* kVersionString = "0.1.6-alpha";
+inline constexpr const char* kVersionString = "0.1.7-alpha";
 
 /// @brief Default audio sample rate in Hertz used by the RX and TX pipelines.
 inline constexpr int kDefaultSampleRate = 48000;
@@ -194,6 +194,30 @@ struct ChatMessage {
     std::string band;
 };
 
+/// @brief Persistent operator & station profile auto-populated into ADIF 3.1.4 exports, PDF headers, and TX macros.
+struct StationProfile {
+    /// @brief Operator station callsign (`<STATION_CALLSIGN>`), e.g. `"KD8UFZ"`.
+    std::string station_callsign;
+    /// @brief Operator name (`<OPERATOR>`), e.g. `"John Durham"`.
+    std::string operator_name;
+    /// @brief 4- or 6-character Maidenhead grid square (`<MY_GRIDSQUARE>`), e.g. `"EM79"`.
+    std::string my_gridsquare;
+    /// @brief City & state / QTH description, e.g. `"Dayton, OH"`.
+    std::string my_qth;
+    /// @brief Transceiver / rig description (`<MY_RIG>`), e.g. `"YouKits HB-1B Mk3"`.
+    std::string my_rig;
+    /// @brief Antenna description, e.g. `"EFHW 40-10m"`.
+    std::string my_antenna;
+    /// @brief Transmit power in Watts (`<TX_PWR>`), e.g. `"5"`.
+    std::string tx_pwr;
+    /// @brief Operator CQ Zone (`<MY_CQ_ZONE>`), e.g. `"4"`.
+    std::string my_cq_zone;
+    /// @brief Operator ITU Zone (`<MY_ITU_ZONE>`), e.g. `"8"`.
+    std::string my_itu_zone;
+    /// @brief Display timezone preference (`"UTC"` default, or `"LOCAL"`).
+    std::string timezone_mode = "UTC";
+};
+
 /// @brief Amateur radio QSO log entry serialized to and parsed from ADIF 3.1.4 files.
 struct QsoRecord {
     /// @brief Contacted station callsign (`<CALL>`).
@@ -220,6 +244,20 @@ struct QsoRecord {
     std::string comment;     // Operator Name / QTH / quick notes (<COMMENT>)
     /// @brief Multi-line QSO notes, typically auto-populated with the active RX/TX chat transcript (`<NOTES>`).
     std::string notes;       // Auto-attached RX/TX chat transcript (<NOTES>)
+    /// @brief Logging station callsign (`<STATION_CALLSIGN>`).
+    std::string station_callsign;
+    /// @brief Logging operator name (`<OPERATOR>`).
+    std::string operator_name;
+    /// @brief Logging station grid square (`<MY_GRIDSQUARE>`).
+    std::string my_gridsquare;
+    /// @brief Logging station transceiver (`<MY_RIG>`).
+    std::string my_rig;
+    /// @brief Logging station TX power in watts (`<TX_PWR>`).
+    std::string tx_pwr;
+    /// @brief Logging station CQ zone (`<MY_CQ_ZONE>`).
+    std::string my_cq_zone;
+    /// @brief Logging station ITU zone (`<MY_ITU_ZONE>`).
+    std::string my_itu_zone;
 };
 
 /// @brief Consolidated status snapshot of hardware keyer connectivity and TX gating.

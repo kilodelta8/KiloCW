@@ -659,6 +659,68 @@ void test_error_reporter_urls() {
     kilocw_destroy(h);
 }
 
+/// @brief Verifies v0.1.7-alpha turn-based multi-line RX chat grouping (K/KN/AR/SK/EE/custom ProSigns)
+///        and StationProfile ADIF 3.1.4 auto-population.
+void test_v017_turn_bubbles_and_station_profile() {
+    // 1. Multi-line RX chat turns stay inside one bubble until an explicit End-of-Turn ProSign arrives.
+    kilocw::chat::ChatTranscript chat;
+    chat.set_end_of_turn_prosigns({"K", "KN", "AR", "SK", "EE", "OVER"});
+    chat.append_rx("CQ CQ DE KD8UFZ ", "7.030", "40m");
+    chat.append_rx("KD8UFZ ", "7.030", "40m");
+    chat.append_rx("UR RST 599 NAME JOHN ", "7.030", "40m");
+    CHECK(chat.size() == 1, "Multiple RX chunks without end-of-turn ProSign must stay in ONE bubble");
+
+    // Ending turn with 'K ' closes bubble 1; next RX starts bubble 2.
+    chat.append_rx("HW CPY K ", "7.030", "40m");
+    chat.append_rx("KD8UFZ DE W1AW ", "7.030", "40m");
+    CHECK(chat.size() == 2, "Receiving 'K ' followed by next station must open a second RX bubble");
+
+    // Custom end-of-turn ProSign 'OVER ' also splits cleanly into bubble 3.
+    chat.append_rx("73 OVER ", "7.030", "40m");
+    chat.append_rx("EE ", "7.030", "40m");
+    CHECK(chat.size() == 3, "Custom End-of-Turn ProSign 'OVER' must start a new RX bubble");
+
+    // 2. StationProfile ADIF 3.1.4 auto-population.
+    const auto tmp_dir = make_test_temp_dir("kilocw_v017_station");
+    const std::string log_path = (tmp_dir / "station_log.adi").string();
+    {
+        kilocw::adif::AdifLogger logger;
+        kilocw::StationProfile sp{};
+        sp.station_callsign = "kd8ufz";
+        sp.operator_name = "John Durham";
+        sp.my_gridsquare = "em79";
+        sp.my_rig = "YouKits HB-1B Mk3";
+        sp.tx_pwr = "5";
+        sp.my_cq_zone = "4";
+        sp.my_itu_zone = "8";
+        logger.set_station_profile(sp);
+        CHECK(logger.set_log_path(log_path), "Initialize station profile ADIF log");
+
+        kilocw::QsoRecord rec{};
+        rec.callsign = "W1AW";
+        rec.freq_mhz = "7.030";
+        CHECK(logger.log_qso(rec), "Log QSO with auto-populated station profile");
+    }
+
+    std::string adif;
+    {
+        std::ifstream ifs(log_path);
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        adif = ss.str();
+    }
+    CHECK(adif.find("<STATION_CALLSIGN:6>KD8UFZ") != std::string::npos, "Must emit <STATION_CALLSIGN>");
+    CHECK(adif.find("<OPERATOR:11>John Durham") != std::string::npos, "Must emit <OPERATOR>");
+    CHECK(adif.find("<MY_GRIDSQUARE:4>EM79") != std::string::npos, "Must emit <MY_GRIDSQUARE>");
+    CHECK(adif.find("<MY_RIG:17>YouKits HB-1B Mk3") != std::string::npos, "Must emit <MY_RIG>");
+    CHECK(adif.find("<TX_PWR:1>5") != std::string::npos, "Must emit <TX_PWR>");
+    CHECK(adif.find("<MY_CQ_ZONE:1>4") != std::string::npos, "Must emit <MY_CQ_ZONE>");
+    CHECK(adif.find("<MY_ITU_ZONE:1>8") != std::string::npos, "Must emit <MY_ITU_ZONE>");
+
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+}
+
 }  // namespace
 
 /// @brief Entry point executing all KiloCW core unit and integration tests and returning 0 on full pass.
@@ -683,6 +745,7 @@ int main() {
         test_speaker_monitor_passthrough_and_tx_automute();
         test_self_healing_dsp_and_adif_backup_and_filters();
         test_error_reporter_urls();
+        test_v017_turn_bubbles_and_station_profile();
     } catch (const std::exception& e) {
         std::cerr << "[FAIL] Uncaught exception: " << e.what() << "\n";
         return 1;

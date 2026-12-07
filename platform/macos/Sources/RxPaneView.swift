@@ -173,11 +173,8 @@ struct RxPaneView: View {
             }
             .background(Color(red: 0.04, green: 0.055, blue: 0.08))
 
-            // Section 3: Docked Inline Bottom TX Entry Bar (slides smoothly inside chat window on Ctrl+I / Cmd+I).
-            if vm.isTxPaneOpen {
-                InlineBottomTxBar(vm: vm)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            // Section 3: Permanent Docked Bottom TX Entry Bar (always visible; grayed out when no USB keyer connected).
+            InlineBottomTxBar(vm: vm)
 
             // Section 4: Footer Strip showing token capture instructions and Keyer/RAM privacy status.
             HStack(spacing: 8) {
@@ -260,6 +257,7 @@ private struct ChatBubbleRowView: View {
                     .font(.system(size: 15, weight: .semibold, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.90, blue: 0.65))
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 TokenFlowLayout(spacing: 6, rowSpacing: 4) {
@@ -302,15 +300,28 @@ private struct RxTokenChip: View {
 
     // MARK: - View Body
 
-    /// @brief Renders the monospace word chip with hover feedback, double-click capture, and context menu actions.
+    /// @brief Matches whether this token is an enabled CW ProSign configured in Settings.
+    private var matchedProSign: ProSignItem? {
+        let clean = token.trimmingCharacters(in: CharacterSet(charactersIn: "<>[]().,")).uppercased()
+        return vm.proSigns.first(where: { $0.enabled && $0.code.uppercased() == clean })
+    }
+
+    /// @brief Renders the monospace word chip with ProSign badge styling, hover feedback, double-click capture, and context menu actions.
     var body: some View {
-        Text(token)
-            .font(.system(size: 15.5, weight: looksLikeCallsign ? .bold : .medium, design: .monospaced))
-            .foregroundColor(looksLikeCallsign ? Color(red: 0.55, green: 1.0, blue: 0.85) : Color(red: 0.78, green: 0.96, blue: 0.92))
-            .padding(.horizontal, 3)
+        Text(matchedProSign != nil ? "<\(token.uppercased())>" : token)
+            .font(.system(size: matchedProSign != nil ? 13 : 15.5,
+                          weight: (looksLikeCallsign || matchedProSign != nil) ? .bold : .medium,
+                          design: .monospaced))
+            .foregroundColor(matchedProSign != nil
+                             ? Color(red: 1.0, green: 0.78, blue: 0.25)
+                             : (looksLikeCallsign ? Color(red: 0.55, green: 1.0, blue: 0.85) : Color(red: 0.78, green: 0.96, blue: 0.92)))
+            .padding(.horizontal, matchedProSign != nil ? 5 : 3)
             .padding(.vertical, 1)
-            .background(hovering ? Color.cyan.opacity(0.24) : Color.clear)
+            .background(matchedProSign != nil
+                        ? Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.16)
+                        : (hovering ? Color.cyan.opacity(0.24) : Color.clear))
             .cornerRadius(3)
+            .help(matchedProSign.map { "\($0.code): \($0.meaning)" } ?? "")
             .onHover { hovering = $0 }
             .onTapGesture(count: 2) {
                 vm.captureTokenAsCallsign(token)

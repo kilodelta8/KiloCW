@@ -45,7 +45,7 @@ function Write-KiloError {
 
 if ($Help) {
     Write-Host @"
-KiloCW v0.1.6-alpha — Windows 10/11 Native Installer & ESP32-S3 Keyer Flasher
+KiloCW v0.1.7-alpha — Windows 10/11 Native Installer & ESP32-S3 Keyer Flasher
 
 Usage: .\scripts\install-windows.ps1 [options]
   -AppOnly         Build and install KiloCW.exe non-interactively
@@ -91,7 +91,7 @@ elseif ($BuildOnly) { $Action = "app" }
 if (-not $Action) {
     Write-Host ""
     Write-Host "======================================================" -ForegroundColor Yellow
-    Write-Host "  KiloCW v0.1.6-alpha — Windows Installer & Keyer Tool" -ForegroundColor Cyan
+    Write-Host "  KiloCW v0.1.7-alpha — Windows Installer & Keyer Tool" -ForegroundColor Cyan
     Write-Host "======================================================" -ForegroundColor Yellow
     Write-Host "  [1] Install / Update KiloCW Desktop App (Windows)"
     Write-Host "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)"

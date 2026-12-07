@@ -29,14 +29,23 @@ public:
     ChatTranscript() = default;
 
     /// @brief Appends live decoded RX text onto the active RX bubble.
-    /// @details Automatically opens a new `[HH:MMZ RX]` bubble if the previous bubble was TX,
-    /// the transcript is empty, or more than `kRxPauseSplitSeconds` have elapsed since the prior RX chunk.
+    /// @details Keeps appending across multiple lines inside the same single RX bubble regardless of
+    /// short pauses; only opens a new `[HH:MMZ RX]` bubble when the previous bubble was TX, the
+    /// transcript is empty, or the previous RX bubble ended with an end-of-turn ProSign (`K`, `KN`,
+    /// `AR`, `SK`, `EE`, or custom operator-configured ProSigns).
     /// @param text Newly decoded Morse text chunk.
     /// @param freq_mhz Current operating frequency string in MHz (e.g. `"7.030"`).
     /// @param band Current amateur band designation (e.g. `"40m"`).
     void append_rx(const std::string& text,
                    const std::string& freq_mhz,
                    const std::string& band);
+
+    /// @brief Configures the list of uppercase CW ProSigns/tokens that mark end-of-turn for RX bubbles.
+    /// @param markers Token codes such as `{"K", "KN", "AR", "SK", "EE"}` (defaults restored if empty).
+    void set_end_of_turn_prosigns(const std::vector<std::string>& markers);
+
+    /// @brief Returns the active list of uppercase End-of-Turn ProSign tokens.
+    std::vector<std::string> end_of_turn_prosigns() const;
 
     /// @brief Appends a single live keyed TX character onto the active TX bubble.
     /// @details Opens a fresh `[HH:MMZ TX]` bubble if the previous bubble was RX, the transcript is empty,
@@ -75,6 +84,9 @@ private:
     /// @return Six-character UTC timestamp string.
     static std::string current_utc_hhmmz();
 
+    /// @brief Checks whether @p token matches any configured End-of-Turn ProSign (caller holds `mu_`).
+    bool is_end_of_turn_token_locked(const std::string& raw_token) const;
+
     /// @brief Mutex protecting all transcript state across RX DSP, TX audio, and UI threads.
     mutable std::mutex mu_;
     /// @brief Chronological buffer of session chat bubbles (bounded by `kMaxSessionMessages`).
@@ -85,13 +97,11 @@ private:
     uint64_t next_id_ = 1;
     /// @brief When `true`, the next `append_tx_char()` starts a new TX bubble instead of appending.
     bool force_new_tx_bubble_ = false;
-    /// @brief Steady-clock timestamp of the most recent RX append for silence-based bubble splitting.
-    std::chrono::steady_clock::time_point last_rx_time_{};
-    /// @brief Indicates whether `last_rx_time_` holds a valid prior RX timestamp.
-    bool has_rx_time_ = false;
+    /// @brief When `true`, the previous RX bubble ended with an explicit End-of-Turn ProSign (`K`/`KN`/`AR`/`SK`/`EE`).
+    bool rx_turn_closed_ = false;
+    /// @brief Uppercase ProSign tokens that close an RX conversational turn upon word-boundary completion.
+    std::vector<std::string> end_of_turn_prosigns_{"K", "KN", "AR", "SK", "EE"};
 
-    /// @brief Quiet interval in seconds after which incoming RX text splits into a new chat bubble.
-    static constexpr double kRxPauseSplitSeconds = 4.5;
     /// @brief Maximum number of chat bubbles retained in RAM before oldest entries are evicted.
     static constexpr size_t kMaxSessionMessages = 500;
 };

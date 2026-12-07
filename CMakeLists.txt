@@ -17,7 +17,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 # Declare the top-level KiloCW project, version, and enabled C/C++ toolchains
-project(KiloCW VERSION 0.1.6 LANGUAGES C CXX)
+project(KiloCW VERSION 0.1.7 LANGUAGES C CXX)
 
 # Enforce strict ISO C++20 across all targets without compiler-specific extensions
 set(CMAKE_CXX_STANDARD 20)

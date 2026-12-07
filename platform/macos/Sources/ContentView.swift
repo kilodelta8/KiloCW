@@ -172,11 +172,11 @@ struct ContentView: View {
                 return nil
             }
 
-            // Cmd+I or Ctrl+I : Toggle inline bottom TX bar inside chat-room window.
+            // Cmd+I or Ctrl+I : Focus the permanent inline bottom TX bar inside chat-room window.
             if (flags == .command || flags == .control),
                event.charactersIgnoringModifiers?.lowercased() == "i" {
                 Task { @MainActor in
-                    vm.toggleTxPane()
+                    vm.focusTxCompose()
                 }
                 return nil
             }

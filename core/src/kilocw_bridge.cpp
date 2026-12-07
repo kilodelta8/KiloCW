@@ -911,6 +911,47 @@ bool kilocw_test_ordnance_sync(KiloCWEngineHandle* handle) {
     return (handle && handle->engine) ? handle->engine->test_ordnance_sync_connection() : false;
 }
 
+/// @brief Updates operator/station profile defaults auto-populated into ADIF 3.1.4 QSO records.
+void kilocw_set_station_profile(KiloCWEngineHandle* handle, const KiloCWStationProfile* profile) {
+    if (!handle || !handle->engine || !profile) {
+        return;
+    }
+    kilocw::StationProfile sp{};
+    sp.station_callsign = safe_str(profile->station_callsign);
+    sp.operator_name = safe_str(profile->operator_name);
+    sp.my_gridsquare = safe_str(profile->my_gridsquare);
+    sp.my_qth = safe_str(profile->my_qth);
+    sp.my_rig = safe_str(profile->my_rig);
+    sp.my_antenna = safe_str(profile->my_antenna);
+    sp.tx_pwr = safe_str(profile->tx_pwr);
+    sp.my_cq_zone = safe_str(profile->my_cq_zone);
+    sp.my_itu_zone = safe_str(profile->my_itu_zone);
+    sp.timezone_mode = safe_str(profile->timezone_mode);
+    handle->engine->set_station_profile(sp);
+}
+
+/// @brief Sets comma-separated uppercase End-of-Turn ProSign tokens (e.g. `"K,KN,AR,SK,EE"`).
+void kilocw_set_end_of_turn_prosigns(KiloCWEngineHandle* handle, const char* csv_markers) {
+    if (!handle || !handle->engine) {
+        return;
+    }
+    std::vector<std::string> markers;
+    const std::string csv = safe_str(csv_markers);
+    size_t pos = 0;
+    while (pos <= csv.size()) {
+        const size_t comma = csv.find(',', pos);
+        const std::string tok = (comma == std::string::npos) ? csv.substr(pos) : csv.substr(pos, comma - pos);
+        if (!tok.empty()) {
+            markers.push_back(tok);
+        }
+        if (comma == std::string::npos) {
+            break;
+        }
+        pos = comma + 1;
+    }
+    handle->engine->set_end_of_turn_prosigns(markers);
+}
+
 /// @brief Records a subsystem diagnostic error for GitHub Issues / email reporting.
 void kilocw_report_error(KiloCWEngineHandle* handle,
                          const char* component,

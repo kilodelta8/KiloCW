@@ -48,6 +48,7 @@ enum PdfTranscriptExporter {
         utcDate: String,
         stationCallsign: String,
         gridSquare: String,
+        operatorSummary: String = "",
         freqMhz: String,
         band: String,
         lockHz: Float
@@ -73,6 +74,7 @@ enum PdfTranscriptExporter {
             utcDate: utcDate,
             stationCallsign: stationCallsign,
             gridSquare: gridSquare,
+            operatorSummary: operatorSummary,
             freqMhz: freqMhz,
             band: band,
             lockHz: lockHz
@@ -98,6 +100,7 @@ enum PdfTranscriptExporter {
         utcDate: String,
         stationCallsign: String,
         gridSquare: String,
+        operatorSummary: String,
         freqMhz: String,
         band: String,
         lockHz: Float
@@ -166,8 +169,9 @@ enum PdfTranscriptExporter {
 
                 let stationPart = stationCallsign.isEmpty ? "Station: —" : "Station: \(stationCallsign)"
                 let gridPart = gridSquare.isEmpty ? "" : " (\(gridSquare))"
+                let opPart = operatorSummary.isEmpty ? "" : "  |  \(operatorSummary)"
                 let bandPart = band.isEmpty ? "" : " (\(band))"
-                let metaLine = "\(stationPart)\(gridPart)  |  UTC Date: \(utcDate)  |  Freq: \(freqMhz) MHz\(bandPart)  |  Pitch: \(Int(lockHz.rounded())) Hz"
+                let metaLine = "\(stationPart)\(gridPart)\(opPart)  |  UTC Date: \(utcDate)  |  Freq: \(freqMhz) MHz\(bandPart)  |  Pitch: \(Int(lockHz.rounded())) Hz"
                 let meta = NSAttributedString(string: metaLine, attributes: metaAttrs)
                 meta.draw(at: CGPoint(x: margin, y: cursorY))
                 cursorY += 16

@@ -39,6 +39,9 @@ struct QsoLoggerView: View {
     @State private var showExportPopover: Bool = false
     /// @brief Set of collapsed accordion group keys (`"date:YYYYMMDD"` or `"contest:NAME"`).
     @State private var collapsedGroups = Set<String>()
+    /// @brief Programmatic focus triggers selecting digit 0 inside `SmartRstField` for RST Rcvd & RST Sent.
+    @State private var rstRcvdFocusTrigger: Int = 0
+    @State private var rstSentFocusTrigger: Int = 0
 
     // MARK: - UTC Formatting & QSO Grouping Helpers
 
@@ -188,7 +191,10 @@ struct QsoLoggerView: View {
                         Text("FREQ (MHz)")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color(white: 0.52))
-                        TextField("7.030", text: $vm.stickyFreqMhz)
+                        TextField("7.030", text: Binding(
+                            get: { vm.stickyFreqMhz },
+                            set: { vm.stickyFreqMhz = CutNumberConverter.sanitizeNumeric($0, allowDecimal: true, maxLength: 10) }
+                        ))
                             .textFieldStyle(.plain)
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .foregroundColor(Color.cyan)
@@ -276,49 +282,57 @@ struct QsoLoggerView: View {
                     )
                     .cornerRadius(4)
                     .focused($focusedField, equals: .callsign)
-                    .onSubmit { focusedField = .rstRcvd }
+                    .onSubmit {
+                        focusedField = .rstRcvd
+                        rstRcvdFocusTrigger += 1
+                    }
                 }
 
-                // Row 3d: Tab 2 & 3 — RST Rcvd -> RST Sent -> Notes.
+                // Row 3d: Tab 2 & 3 — Smart Digit-by-Digit RST Rcvd -> RST Sent -> Notes (N/n -> 9 cut numbers).
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("RST RCVD")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color(white: 0.55))
-                        TextField("599", text: $vm.rstRcvdInput)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(focusedField == .rstRcvd ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
-                            )
-                            .cornerRadius(4)
-                            .focused($focusedField, equals: .rstRcvd)
-                            .onSubmit { focusedField = .rstSent }
+                        SmartRstField(
+                            text: $vm.rstRcvdInput,
+                            focusTrigger: rstRcvdFocusTrigger,
+                            onAdvanceNext: {
+                                focusedField = .rstSent
+                                rstSentFocusTrigger += 1
+                            }
+                        )
+                        .frame(height: 18)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(focusedField == .rstRcvd ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
+                        )
+                        .cornerRadius(4)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("RST SENT")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color(white: 0.55))
-                        TextField("599", text: $vm.rstSentInput)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(focusedField == .rstSent ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
-                            )
-                            .cornerRadius(4)
-                            .focused($focusedField, equals: .rstSent)
-                            .onSubmit { focusedField = .notes }
+                        SmartRstField(
+                            text: $vm.rstSentInput,
+                            focusTrigger: rstSentFocusTrigger,
+                            onAdvanceNext: {
+                                focusedField = .notes
+                            }
+                        )
+                        .frame(height: 18)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(focusedField == .rstSent ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
+                        )
+                        .cornerRadius(4)
                     }
                 }
 

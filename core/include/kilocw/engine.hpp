@@ -137,6 +137,10 @@ public:
     /// @return Multi-line formatted transcript snippet.
     std::string active_qso_chat_notes() const;
 
+    /// @brief Updates the set of CW ProSign tokens that mark end-of-turn for multi-line RX chat bubbles.
+    /// @param markers Uppercase ProSign codes (e.g. `{"K", "KN", "AR", "SK", "EE"}`).
+    void set_end_of_turn_prosigns(const std::vector<std::string>& markers);
+
     // --- TX & Hardware Keyer Registry + Presence Gate ---
 
     /// @brief Sets the TX queue entry mode (`SendOnEnter` or `SendAsYouType`).
@@ -342,6 +346,13 @@ public:
     /// @param path Target `.adi` file path.
     /// @return `true` if initialized and loaded cleanly; `false` on I/O failure.
     bool set_log_path(const std::string& path);
+
+    /// @brief Configures operator/station metadata auto-populated into every ADIF 3.1.4 export & logged QSO.
+    /// @param profile Operator station profile.
+    void set_station_profile(const StationProfile& profile);
+
+    /// @brief Returns the active operator station profile.
+    StationProfile station_profile() const;
 
     /// @brief Returns the active persistent ADIF logbook file path.
     /// @return Logbook file path string.

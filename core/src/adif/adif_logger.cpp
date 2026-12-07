@@ -86,7 +86,7 @@ std::string AdifLogger::current_utc_date() {
     gmtime_r(&now, &utc);
 #endif
     // Format zero-padded YYYYMMDD (tm_year is years since 1900; tm_mon is 0-based).
-    char buf[16];
+    char buf[64];
     std::snprintf(buf, sizeof(buf), "%04d%02d%02d",
                   utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
     return std::string(buf);
@@ -106,7 +106,7 @@ std::string AdifLogger::current_utc_time() {
     gmtime_r(&now, &utc);
 #endif
     // Format zero-padded 24-hour HHMMSS.
-    char buf[16];
+    char buf[64];
     std::snprintf(buf, sizeof(buf), "%02d%02d%02d",
                   utc.tm_hour, utc.tm_min, utc.tm_sec);
     return std::string(buf);
@@ -249,6 +249,13 @@ std::string AdifLogger::format_record(const QsoRecord& rec) {
     push("RST_SENT", rec.rst_sent.empty() ? "599" : rec.rst_sent);
     push("RST_RCVD", rec.rst_rcvd.empty() ? "599" : rec.rst_rcvd);
     push("CONTEST_ID", to_upper(rec.contest_id));
+    push("STATION_CALLSIGN", to_upper(rec.station_callsign));
+    push("OPERATOR", rec.operator_name);
+    push("MY_GRIDSQUARE", to_upper(rec.my_gridsquare));
+    push("MY_RIG", rec.my_rig);
+    push("TX_PWR", rec.tx_pwr);
+    push("MY_CQ_ZONE", rec.my_cq_zone);
+    push("MY_ITU_ZONE", rec.my_itu_zone);
     push("COMMENT", rec.comment);
 
     // Append optional multi-line QSO chat transcript notes preserving line breaks.
@@ -347,6 +354,13 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
         else if (tag == "RST_SENT") current.rst_sent = val;
         else if (tag == "RST_RCVD") current.rst_rcvd = val;
         else if (tag == "CONTEST_ID") current.contest_id = val;
+        else if (tag == "STATION_CALLSIGN") current.station_callsign = val;
+        else if (tag == "OPERATOR") current.operator_name = val;
+        else if (tag == "MY_GRIDSQUARE") current.my_gridsquare = val;
+        else if (tag == "MY_RIG") current.my_rig = val;
+        else if (tag == "TX_PWR") current.tx_pwr = val;
+        else if (tag == "MY_CQ_ZONE") current.my_cq_zone = val;
+        else if (tag == "MY_ITU_ZONE") current.my_itu_zone = val;
         else if (tag == "COMMENT") current.comment = val;
         else if (tag == "NOTES") current.notes = val;
     }
@@ -518,6 +532,29 @@ bool AdifLogger::log_qso(QsoRecord record) {
     // Normalize contest identifier and single-line comment before storing.
     record.contest_id = to_upper(sanitize_adif_value(record.contest_id));
     record.comment = sanitize_adif_value(record.comment);
+
+    // Auto-populate station metadata from the active StationProfile when omitted on the record.
+    if (record.station_callsign.empty() && !station_profile_.station_callsign.empty()) {
+        record.station_callsign = to_upper(sanitize_adif_value(station_profile_.station_callsign));
+    }
+    if (record.operator_name.empty() && !station_profile_.operator_name.empty()) {
+        record.operator_name = sanitize_adif_value(station_profile_.operator_name);
+    }
+    if (record.my_gridsquare.empty() && !station_profile_.my_gridsquare.empty()) {
+        record.my_gridsquare = to_upper(sanitize_adif_value(station_profile_.my_gridsquare));
+    }
+    if (record.my_rig.empty() && !station_profile_.my_rig.empty()) {
+        record.my_rig = sanitize_adif_value(station_profile_.my_rig);
+    }
+    if (record.tx_pwr.empty() && !station_profile_.tx_pwr.empty()) {
+        record.tx_pwr = sanitize_adif_value(station_profile_.tx_pwr);
+    }
+    if (record.my_cq_zone.empty() && !station_profile_.my_cq_zone.empty()) {
+        record.my_cq_zone = sanitize_adif_value(station_profile_.my_cq_zone);
+    }
+    if (record.my_itu_zone.empty() && !station_profile_.my_itu_zone.empty()) {
+        record.my_itu_zone = sanitize_adif_value(station_profile_.my_itu_zone);
+    }
 
     records_.push_back(record);
 
