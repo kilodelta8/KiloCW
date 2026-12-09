@@ -401,10 +401,11 @@ install_desktop_app() {
         sudo touch "${dest_app}"
     fi
 
-    # Notify LaunchServices so Finder, Spotlight, and the macOS Dock refresh the new AppIcon immediately
+    # Notify LaunchServices and refresh Finder/Dock icon caches so the new AppIcon renders immediately
     if [[ -x "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" ]]; then
         /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${dest_app}" 2>/dev/null || true
     fi
+    killall Dock 2>/dev/null || true
 
     log "KiloCW installed successfully at ${dest_app}!"
     log "Launch with: open \"${dest_app}\""

@@ -1,4 +1,20 @@
-# KiloCW — Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+<p align="center">
+  <img src="assets/icon.png" alt="KiloCW Emblem" width="144" height="144" />
+</p>
+
+<h1 align="center">KiloCW — Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</h1>
+
+<p align="center">
+  <a href="https://kilodelta8.github.io/OrdnanceOS/">
+    <img src="https://img.shields.io/badge/OrdnanceOS-Ecosystem-55613c?style=for-the-badge&amp;labelColor=1a1d1b" alt="OrdnanceOS Ecosystem" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-c6a961?style=for-the-badge&amp;labelColor=1a1d1b" alt="GPL-3.0-or-later" />
+  </a>
+  <a href="assets/icon.svg">
+    <img src="https://img.shields.io/badge/Vector%20Emblem-icon.svg-4e5936?style=for-the-badge&amp;labelColor=1a1d1b" alt="Vector Icon SVG" />
+  </a>
+</p>
 
 > **Alpha Testing Notice:** KiloCW (`v0.1.7-alpha`) is in active alpha testing. Use at your own risk, report bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`, and watch for regular updates!
 

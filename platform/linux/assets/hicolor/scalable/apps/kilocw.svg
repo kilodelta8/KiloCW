@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  @file        assets/icon.svg
+  @author      John Durham (KD8UFZ)
+  @date        2026-12-09
+  @description Clean vector emblem matching KiloCW's OrdnanceOS-aligned icon002
+               olive-drab machined squircle, compass reticle, Civil Defense
+               triangle, straight key, brass dit-dah, waveform, and K— CW mark.
+  @license     SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="KiloCW Logo">
+  <defs>
+    <!-- Olive-drab outer bezel metallic gradient -->
+    <linearGradient id="odBezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#879663"/>
+      <stop offset="14%" stop-color="#6a784b"/>
+      <stop offset="85%" stop-color="#4e5936"/>
+      <stop offset="100%" stop-color="#3c4529"/>
+    </linearGradient>
+
+    <!-- Olive-drab ring & triangle gradient -->
+    <linearGradient id="odMetal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7c8b59"/>
+      <stop offset="50%" stop-color="#616e45"/>
+      <stop offset="100%" stop-color="#465031"/>
+    </linearGradient>
+
+    <!-- Dark anodized instrument face -->
+    <radialGradient id="dialFace" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#222624"/>
+      <stop offset="72%" stop-color="#171a18"/>
+      <stop offset="100%" stop-color="#111312"/>
+    </radialGradient>
+
+    <!-- Satin tactical brass gradient for dit-dah, waveform, and K— CW -->
+    <linearGradient id="brass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3ca87"/>
+      <stop offset="48%" stop-color="#c6a961"/>
+      <stop offset="100%" stop-color="#9b8142"/>
+    </linearGradient>
+
+    <!-- Corner rivet gradient -->
+    <radialGradient id="rivet" cx="38%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#8b9a69"/>
+      <stop offset="65%" stop-color="#55613c"/>
+      <stop offset="100%" stop-color="#2e3520"/>
+    </radialGradient>
+
+    <!-- Subtle drop shadow for interior relief -->
+    <filter id="dropShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.65"/>
+    </filter>
+    <filter id="brassShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.72"/>
+    </filter>
+
+    <!-- Clip concentric radar rings inside the circular bezel -->
+    <clipPath id="dialClip">
+      <circle cx="512" cy="512" r="348"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer olive-drab rounded squircle badge (820x820 centered in 1024x1024 for HIG margins) -->
+  <rect x="102" y="102" width="820" height="820" rx="188" ry="188"
+        fill="url(#odBezel)" stroke="#262c1a" stroke-width="8"/>
+  <rect x="116" y="116" width="792" height="792" rx="176" ry="176"
+        fill="none" stroke="#99a874" stroke-width="3" opacity="0.55"/>
+
+  <!-- Recessed dark instrument housing -->
+  <rect x="136" y="136" width="752" height="752" rx="158" ry="158"
+        fill="#1a1d1b" stroke="#0d0f0e" stroke-width="6"/>
+
+  <!-- Four corner machined rivets -->
+  <g stroke="#11140e" stroke-width="3">
+    <circle cx="209" cy="209" r="18" fill="url(#rivet)"/>
+    <circle cx="815" cy="209" r="18" fill="url(#rivet)"/>
+    <circle cx="209" cy="815" r="18" fill="url(#rivet)"/>
+    <circle cx="815" cy="815" r="18" fill="url(#rivet)"/>
+  </g>
+
+  <!-- Circular dial recessed background -->
+  <circle cx="512" cy="512" r="360" fill="url(#dialFace)" stroke="#0c0e0d" stroke-width="10"/>
+
+  <!-- Radar / compass reticle rings & radial bearings -->
+  <g clip-path="url(#dialClip)" stroke="#55613e" stroke-width="1.6" fill="none" opacity="0.45">
+    <circle cx="512" cy="512" r="330"/>
+    <circle cx="512" cy="512" r="312"/>
+    <circle cx="512" cy="512" r="294"/>
+    <circle cx="512" cy="512" r="276"/>
+    <circle cx="512" cy="512" r="258"/>
+    <circle cx="512" cy="512" r="240"/>
+    <circle cx="512" cy="512" r="222"/>
+    <line x1="164" y1="512" x2="860" y2="512"/>
+    <line x1="512" y1="164" x2="512" y2="860"/>
+    <line x1="266" y1="266" x2="758" y2="758"/>
+    <line x1="758" y1="266" x2="266" y2="758"/>
+    <line x1="338" y1="210" x2="686" y2="814"/>
+    <line x1="686" y1="210" x2="338" y2="814"/>
+    <line x1="210" y1="338" x2="814" y2="686"/>
+    <line x1="814" y1="338" x2="210" y2="686"/>
+  </g>
+
+  <!-- Outer circular olive-drab azimuth bezel ring -->
+  <circle cx="512" cy="512" r="362" fill="none" stroke="url(#odMetal)" stroke-width="26" filter="url(#dropShadow)"/>
+  <circle cx="512" cy="512" r="375" fill="none" stroke="#232919" stroke-width="3"/>
+  <circle cx="512" cy="512" r="349" fill="none" stroke="#1b2013" stroke-width="3"/>
+
+  <!-- Azimuth bezel index dots (every 30 deg) -->
+  <g fill="#2e3520" stroke="#8b9a69" stroke-width="1.5">
+    <circle cx="512" cy="150" r="4.5"/>
+    <circle cx="693" cy="198" r="4.5"/>
+    <circle cx="825" cy="331" r="4.5"/>
+    <circle cx="874" cy="512" r="4.5"/>
+    <circle cx="825" cy="693" r="4.5"/>
+    <circle cx="693" cy="825" r="4.5"/>
+    <circle cx="512" cy="874" r="4.5"/>
+    <circle cx="331" cy="825" r="4.5"/>
+    <circle cx="198" cy="693" r="4.5"/>
+    <circle cx="150" cy="512" r="4.5"/>
+    <circle cx="198" cy="331" r="4.5"/>
+    <circle cx="331" cy="198" r="4.5"/>
+  </g>
+
+  <!-- Civil Defense Triangle (OrdnanceOS signature silhouette) -->
+  <polygon points="512,216 782,684 242,684"
+           fill="#191d1a" stroke="url(#odMetal)" stroke-width="28" stroke-linejoin="miter"
+           filter="url(#dropShadow)"/>
+  <polygon points="512,232 768,674 256,674"
+           fill="none" stroke="#2c3320" stroke-width="3"/>
+
+  <!-- Brass CW Audio Waveform across center of triangle -->
+  <path d="M 380,512 L 402,512 L 414,484 L 428,546 L 444,468 L 458,528 L 470,512 L 486,512
+           M 538,512 L 554,512 L 566,496 L 580,542 L 596,468 L 610,546 L 622,492 L 634,512 L 644,512"
+        fill="none" stroke="url(#brass)" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"
+        filter="url(#brassShadow)"/>
+
+  <!-- Olive-Drab Vertical Straight Key Lever -->
+  <g filter="url(#dropShadow)">
+    <!-- Upper knob & shaft -->
+    <circle cx="512" cy="356" r="26" fill="url(#odMetal)" stroke="#262c1a" stroke-width="3"/>
+    <rect x="498" y="374" width="28" height="28" rx="4" fill="url(#odMetal)" stroke="#262c1a" stroke-width="2.5"/>
+    <!-- Main lever body & fulcrum -->
+    <rect x="498" y="446" width="28" height="126" rx="6" fill="url(#odMetal)" stroke="#262c1a" stroke-width="2.5"/>
+    <circle cx="512" cy="512" r="24" fill="url(#odMetal)" stroke="#262c1a" stroke-width="3"/>
+    <circle cx="512" cy="512" r="10" fill="#141715" stroke="#859462" stroke-width="2"/>
+    <!-- Lower paddle/handle skirt -->
+    <path d="M 498,566 L 526,566 L 538,618 C 540,636 528,650 512,650 C 496,650 484,636 486,618 Z"
+          fill="url(#odMetal)" stroke="#262c1a" stroke-width="3"/>
+  </g>
+
+  <!-- Brass Dit-Dah Morse Pair above fulcrum -->
+  <g filter="url(#brassShadow)">
+    <circle cx="464" cy="422" r="16" fill="url(#brass)" stroke="#5c4b23" stroke-width="2"/>
+    <rect x="498" y="410" width="78" height="24" rx="5" fill="url(#brass)" stroke="#5c4b23" stroke-width="2"/>
+  </g>
+
+  <!-- Brass "K — CW" Monospace Stencil Typography -->
+  <g fill="url(#brass)" stroke="#4c3e1c" stroke-width="2" filter="url(#brassShadow)"
+     font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="800" font-size="88">
+    <text x="342" y="646" text-anchor="middle">K</text>
+    <rect x="382" y="608" width="84" height="14" rx="3"/>
+    <text x="614" y="646" text-anchor="middle" letter-spacing="4">CW</text>
+  </g>
+</svg>

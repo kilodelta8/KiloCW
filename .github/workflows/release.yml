@@ -122,13 +122,17 @@ jobs:
           # Stage native binaries into /usr/local/bin (excluding shell scripts) and libraries into /usr/local/lib
           find "$PKG_DIR" -maxdepth 1 -type f -executable ! -name "*.sh" -exec cp {} "$DEB_ROOT/usr/local/bin/" \;
           find "$PKG_DIR" -maxdepth 1 -type f \( -name "*.a" -o -name "*.so" \) -exec cp {} "$DEB_ROOT/usr/local/lib/" \;
-          # Stage multi-resolution hicolor transparent PNG icons and XDG desktop entry
-          for sz in 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
+          # Stage multi-resolution hicolor transparent PNG & scalable SVG icons and XDG desktop entry
+          for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
             if [ -f "platform/linux/assets/hicolor/$sz/apps/kilocw.png" ]; then
               mkdir -p "$DEB_ROOT/usr/share/icons/hicolor/$sz/apps"
               cp "platform/linux/assets/hicolor/$sz/apps/kilocw.png" "$DEB_ROOT/usr/share/icons/hicolor/$sz/apps/kilocw.png"
             fi
           done
+          if [ -f "platform/linux/assets/hicolor/scalable/apps/kilocw.svg" ]; then
+            mkdir -p "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps"
+            cp "platform/linux/assets/hicolor/scalable/apps/kilocw.svg" "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps/kilocw.svg"
+          fi
           cat <<EOF > "$DEB_ROOT/usr/share/applications/kilocw.desktop"
           [Desktop Entry]
           Type=Application

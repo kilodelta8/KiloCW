@@ -255,7 +255,7 @@ install_linux_app() {
     # 4. Install executable, hicolor PNG icons, and XDG .desktop launcher (user-local or system-wide)
     local bin_dir app_dir icon_root
     local hicolor_src="${REPO_ROOT}/platform/linux/assets/hicolor"
-    local icon_sizes=(48x48 64x64 128x128 256x256 512x512 1024x1024 scalable)
+    local icon_sizes=(16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable)
 
     if [[ ${USER_INSTALL} -eq 1 ]]; then
         bin_dir="${HOME}/.local/bin"
@@ -270,6 +270,10 @@ install_linux_app() {
                 install -m 0644 "${hicolor_src}/${sz}/apps/kilocw.png" "${icon_root}/${sz}/apps/kilocw.png"
             fi
         done
+        if [[ -f "${hicolor_src}/scalable/apps/kilocw.svg" ]]; then
+            mkdir -p "${icon_root}/scalable/apps"
+            install -m 0644 "${hicolor_src}/scalable/apps/kilocw.svg" "${icon_root}/scalable/apps/kilocw.svg"
+        fi
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
             gtk-update-icon-cache -f -t "${icon_root}" 2>/dev/null || true
         fi
@@ -303,6 +307,10 @@ EOF
                 ${SUDO} install -m 0644 "${hicolor_src}/${sz}/apps/kilocw.png" "${icon_root}/${sz}/apps/kilocw.png"
             fi
         done
+        if [[ -f "${hicolor_src}/scalable/apps/kilocw.svg" ]]; then
+            ${SUDO} mkdir -p "${icon_root}/scalable/apps"
+            ${SUDO} install -m 0644 "${hicolor_src}/scalable/apps/kilocw.svg" "${icon_root}/scalable/apps/kilocw.svg"
+        fi
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
             ${SUDO} gtk-update-icon-cache -f -t "${icon_root}" 2>/dev/null || true
         fi
