@@ -303,6 +303,27 @@ public:
     /// @return Populated `KeyerStatus` struct.
     KeyerStatus keyer_status() const;
 
+    /// @brief Polls `\x03<char>` locally hand-keyed paddle echoes from the connected KiloCW Keyer Hub and appends them to the TX chat bubble.
+    /// @return Newly received hand-keyed characters (empty if none arrived).
+    std::string poll_keyer_paddle_echo();
+
+    /// @brief Injects externally received hand-keyed paddle echo characters (e.g. from Windows Win32 serial HAL or unit tests) into the TX chat bubble.
+    /// @param text Decoded physical paddle characters.
+    void inject_paddle_echo_text(const std::string& text);
+
+    /// @brief Pushes multi-mode USB/HID/paddle/buzzer settings to a connected ESP32-S3 KiloCW Keyer Hub (persisted in firmware NVS).
+    /// @param usb_mode Target USB mode (`"KILOCW"`, `"HID"`, `"WINKEY"`).
+    /// @param hid_profile Target HID mapping (`"VBAND_CTRL"`, `"VBAND_BRACKET"`, `"VAIL_RAW"`, `"VAIL_IAMBIC"`, `"SINGLE_SPACE"`, `"SINGLE_PERIOD"`, `"SINGLE_ENTER"`).
+    /// @param paddle_mode Target onboard keyer mode (`"STRAIGHT"`, `"IAMBIC_A"`, `"IAMBIC_B"`, `"ULTIMATIC"`).
+    /// @param swap_paddles `true` to swap Dit/Dah paddles, `false` for normal polarity.
+    /// @param buzzer_enabled `true` to enable local piezo sidetone buzzer (`GPIO9`).
+    /// @return `true` if sent to a connected KiloCW Keyer Hub (or simulated keyer); `false` if disconnected.
+    bool configure_keyer_hub(const std::string& usb_mode,
+                             const std::string& hid_profile,
+                             const std::string& paddle_mode,
+                             bool swap_paddles,
+                             bool buzzer_enabled);
+
     // TX FIFO Queue (respects Keyer Presence Gate)
 
     /// @brief Enqueues a complete line of text into the TX FIFO (blocked if Keyer Presence Gate is locked).

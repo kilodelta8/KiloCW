@@ -788,6 +788,64 @@ void open_gtk_settings_dialog(GtkAppState* st) {
     gtk_box_append(GTK_BOX(ps_box), gtk_label_new("Standard ProSigns: BT (=...= Break), EE (Sign Off), AR (+ End Msg), SK (End Work), KN (Specific Stn), K (Over), BK (Break-In), CQ"));
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), ps_box, gtk_label_new("ProSigns"));
 
+    // Tab 3: KiloCW Keyer Hub Hardware (ESP32-S3 Composite USB & NVS)
+    GtkWidget* hub_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(hub_box, 10);
+    gtk_widget_set_margin_start(hub_box, 10);
+    gtk_widget_set_margin_end(hub_box, 10);
+    gtk_box_append(GTK_BOX(hub_box), gtk_label_new("Configure connected ESP32-S3 KiloCW Keyer Hub (saved to onboard NVS flash):"));
+
+    static const char* kHubPresets[] = {
+        "Mode 1 — KiloCW Native Serial + Audio Hub",
+        "Mode 2 — VBand / HRD Bot (Left & Right Ctrl)",
+        "Mode 2 — VBand Brackets ( [ / ] )",
+        "Mode 2 — Vail Adapter (Raw Dual Paddle Ctrl)",
+        "Mode 2 — Vail (Onboard Iambic -> Left Ctrl)",
+        "Mode 2 — Single-Key Spacebar (MorseChat / Mobile)",
+        "Mode 2 — Single-Key Period '.' (Web / Mobile)",
+        "Mode 3 — K3NG / Winkeyer2 Emulation (CWCom / N1MM)",
+        nullptr
+    };
+    GtkWidget* dd_hub_preset = gtk_drop_down_new_from_strings(kHubPresets);
+    gtk_box_append(GTK_BOX(hub_box), dd_hub_preset);
+
+    static const char* kPaddleModes[] = {"Straight Key", "Iambic Mode A", "Iambic Mode B", "Ultimatic", nullptr};
+    GtkWidget* dd_pad_mode = gtk_drop_down_new_from_strings(kPaddleModes);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd_pad_mode), 2);
+    gtk_box_append(GTK_BOX(hub_box), dd_pad_mode);
+
+    GtkWidget* chk_swap = gtk_check_button_new_with_label("Reverse Paddle Polarity (Swap Dit / Dah)");
+    gtk_box_append(GTK_BOX(hub_box), chk_swap);
+    GtkWidget* chk_buzz = gtk_check_button_new_with_label("Enable Local Hardware Piezo Sidetone Buzzer (GPIO9)");
+    gtk_box_append(GTK_BOX(hub_box), chk_buzz);
+
+    GtkWidget* lbl_hub_status = gtk_label_new("Press Apply to push settings over USB CDC to ESP32-S3 NVS.");
+    gtk_label_set_xalign(GTK_LABEL(lbl_hub_status), 0.0f);
+    GtkWidget* btn_apply_hub = gtk_button_new_with_label("Apply to ESP32-S3 Keyer");
+    gtk_box_append(GTK_BOX(hub_box), btn_apply_hub);
+    gtk_box_append(GTK_BOX(hub_box), lbl_hub_status);
+    gtk_notebook_append_page(GTK_NOTEBOOK(nb), hub_box, gtk_label_new("Keyer Hub"));
+
+    struct HubCtx {
+        GtkAppState* st;
+        GtkWidget *dd_preset, *dd_pad, *chk_swap, *chk_buzz, *lbl_status;
+    };
+    auto* hctx = new HubCtx{st, dd_hub_preset, dd_pad_mode, chk_swap, chk_buzz, lbl_hub_status};
+    g_signal_connect_data(btn_apply_hub, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto* hc = static_cast<HubCtx*>(data);
+        static const char* kModes[] = {"KILOCW", "HID", "HID", "HID", "HID", "HID", "HID", "WINKEY"};
+        static const char* kHids[]  = {"VBAND_CTRL", "VBAND_CTRL", "VBAND_BRACKET", "VAIL_RAW", "VAIL_IAMBIC", "SINGLE_SPACE", "SINGLE_PERIOD", "VBAND_CTRL"};
+        static const char* kPads[]  = {"STRAIGHT", "IAMBIC_A", "IAMBIC_B", "ULTIMATIC"};
+        const guint pi = std::min<guint>(gtk_drop_down_get_selected(GTK_DROP_DOWN(hc->dd_preset)), 7);
+        const guint mi = std::min<guint>(gtk_drop_down_get_selected(GTK_DROP_DOWN(hc->dd_pad)), 3);
+        const bool swap = gtk_check_button_get_active(GTK_CHECK_BUTTON(hc->chk_swap));
+        const bool buzz = gtk_check_button_get_active(GTK_CHECK_BUTTON(hc->chk_buzz));
+        const bool ok = hc->st->engine.configure_keyer_hub(kModes[pi], kHids[pi], kPads[mi], swap, buzz);
+        gtk_label_set_text(GTK_LABEL(hc->lbl_status),
+                           ok ? "Pushed settings to ESP32-S3 Keyer Hub NVS!"
+                              : "No KiloCW Keyer Hub connected — connect USB keyer first.");
+    }), hctx, +[](gpointer p, GClosure*) { delete static_cast<HubCtx*>(p); }, G_CONNECT_DEFAULT);
+
     // Save & Close button
     GtkWidget* btn_save = gtk_button_new_with_label("Save Settings");
     gtk_box_append(GTK_BOX(root), btn_save);
@@ -858,6 +916,7 @@ gboolean on_gtk_poll_timer(gpointer user_data) {
         }
         gtk_widget_queue_draw(st->wf_area);
     }
+    (void)st->engine.poll_keyer_paddle_echo();
     gtk_widget_queue_draw(st->level_area);
     st->rebuild_chat_bubbles();
     st->update_tx_bar_sensitivity();

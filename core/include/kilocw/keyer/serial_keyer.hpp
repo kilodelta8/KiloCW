@@ -117,6 +117,29 @@ public:
     /// @return String of newly echoed characters received since the previous poll (empty if none).
     std::string poll_progress_echo();
 
+    /// @brief Non-blocking poll for `\x03<char>` locally hand-keyed physical paddle/straight-key echoes.
+    /// @details Enables physical paddle CW keyed on the KiloCW Keyer Hub to stream live into KiloCW's TX chat bubbles.
+    /// @return String of newly decoded paddle characters received since the previous poll (empty if none).
+    std::string poll_paddle_echo();
+
+    /// @brief Sends a single SOH-framed (`\x01<command>\n`) control command to a connected KiloCW Keyer Hub.
+    /// @param command Control payload without leading `\x01` or trailing `\n` (e.g. `"HID:VBAND_CTRL"`).
+    /// @return `true` if sent to an open KiloCW Native serial port; `false` otherwise.
+    bool send_hub_control(const std::string& command);
+
+    /// @brief Configures the connected ESP32-S3 KiloCW Keyer Hub operating mode, HID profile, paddle mode, swap, and buzzer.
+    /// @param usb_mode Target USB mode (`"KILOCW"`, `"HID"`, `"WINKEY"`).
+    /// @param hid_profile Target HID mapping (`"VBAND_CTRL"`, `"VBAND_BRACKET"`, `"VAIL_RAW"`, `"VAIL_IAMBIC"`, `"SINGLE_SPACE"`, `"SINGLE_PERIOD"`, `"SINGLE_ENTER"`).
+    /// @param paddle_mode Target onboard paddle keyer (`"STRAIGHT"`, `"IAMBIC_A"`, `"IAMBIC_B"`, `"ULTIMATIC"`).
+    /// @param swap_paddles `true` to swap Dit/Dah paddle polarity (`Reverse`), `false` for `Normal`.
+    /// @param buzzer_enabled `true` to enable optional local piezo sidetone buzzer on `GPIO9`.
+    /// @return `true` if commands were transmitted to an open KiloCW Native keyer; `false` otherwise.
+    bool configure_kilocw_hub(const std::string& usb_mode,
+                              const std::string& hid_profile,
+                              const std::string& paddle_mode,
+                              bool swap_paddles,
+                              bool buzzer_enabled);
+
 private:
     /// @brief Configures raw POSIX termios serial parameters (baud rate, 8N1/8N2, no flow control).
     /// @note Caller must hold `mu_`.
@@ -180,8 +203,15 @@ private:
     float last_sidetone_hz_ = kDefaultSidetoneHz;
     /// @brief True once a connection has been established (enables reconnect attempts if USB drops).
     bool had_connection_ = false;
-    /// @brief Parser state flag tracking a trailing `\x02` echo prefix across partial serial reads.
-    bool prev_echo_marker_ = false;
+    /// @brief Parser state tracking a trailing `\x02` (TX echo) or `\x03` (paddle echo) prefix across partial reads.
+    uint8_t prev_echo_prefix_ = 0;
+    /// @brief Buffered `\x02<char>` host TX progress echoes awaiting drain.
+    std::string pending_tx_echo_;
+    /// @brief Buffered `\x03<char>` physical paddle/straight-key decoded echoes awaiting drain.
+    std::string pending_paddle_echo_;
+    /// @brief Reads non-blockingly from the open KiloCW Native serial port and demultiplexes `\x02` and `\x03` frames.
+    /// @note Caller must hold `mu_`.
+    void drain_serial_echoes_locked();
     /// @brief Identification banner reported by the connected keyer firmware.
     std::string firmware_banner_;
     /// @brief Human-readable description of the most recent serial or handshake failure.

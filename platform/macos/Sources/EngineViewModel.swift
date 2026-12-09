@@ -354,6 +354,19 @@ final class EngineViewModel: ObservableObject {
     /// @brief Concise connection/error status string displayed inside `KeyerSettingsPopover`.
     @Published var serialStatusMessage: String = ""
 
+    // MARK: - KiloCW Keyer Hub (ESP32-S3 NVS) Hardware Settings
+
+    /// @brief Active ESP32-S3 USB/HID preset (`"KILOCW"`, `"HID_VBAND_CTRL"`, `"HID_VBAND_BRACKET"`, `"HID_VAIL_RAW"`, `"HID_VAIL_IAMBIC"`, `"HID_SINGLE_SPACE"`, `"HID_SINGLE_PERIOD"`, `"WINKEY"`).
+    @Published var keyerHubPreset: String = "KILOCW"
+    /// @brief Onboard ESP32-S3 paddle keyer algorithm (`"STRAIGHT"`, `"IAMBIC_A"`, `"IAMBIC_B"`, `"ULTIMATIC"`).
+    @Published var keyerHubPaddleMode: String = "IAMBIC_B"
+    /// @brief `true` swaps Dit/Dah paddle contacts (Tip=Dah, Ring=Dit); `false` is standard Tip=Dit.
+    @Published var keyerHubPaddleSwap: Bool = false
+    /// @brief Enables optional local piezo sidetone buzzer (`GPIO9`) on the ESP32-S3 Keyer Hub.
+    @Published var keyerHubBuzzerEnabled: Bool = false
+    /// @brief Status banner confirming last ESP32-S3 NVS configuration push.
+    @Published var keyerHubConfigStatus: String = ""
+
     // MARK: - QSO Logger Published State (ADIF 3.1.4 + <NOTES>)
 
     /// @brief Live UTC date string (`YYYYMMDD`) refreshed every second.
@@ -595,6 +608,10 @@ final class EngineViewModel: ObservableObject {
             farnsworthWpm = d.float(forKey: "kilocw.farnsworthWpm")
             kilocw_set_farnsworth_wpm(handle, farnsworthWpm)
         }
+        if let hp = d.string(forKey: "kilocw.hub.preset"), !hp.isEmpty { keyerHubPreset = hp }
+        if let pm = d.string(forKey: "kilocw.hub.paddleMode"), !pm.isEmpty { keyerHubPaddleMode = pm }
+        keyerHubPaddleSwap = d.bool(forKey: "kilocw.hub.paddleSwap")
+        keyerHubBuzzerEnabled = d.bool(forKey: "kilocw.hub.buzzer")
         if let call = d.string(forKey: "kilocw.myCallsign") { myCallsign = call }
         if let name = d.string(forKey: "kilocw.myOperatorName") { myOperatorName = name }
         if let grid = d.string(forKey: "kilocw.myGridSquare") { myGridSquare = grid }
@@ -627,6 +644,10 @@ final class EngineViewModel: ObservableObject {
         d.set(waterfallColorMap.rawValue, forKey: "kilocw.colorMap")
         d.set(keyerPresenceGateEnabled, forKey: "kilocw.presenceGate")
         d.set(farnsworthWpm, forKey: "kilocw.farnsworthWpm")
+        d.set(keyerHubPreset, forKey: "kilocw.hub.preset")
+        d.set(keyerHubPaddleMode, forKey: "kilocw.hub.paddleMode")
+        d.set(keyerHubPaddleSwap, forKey: "kilocw.hub.paddleSwap")
+        d.set(keyerHubBuzzerEnabled, forKey: "kilocw.hub.buzzer")
         d.set(myCallsign.uppercased(), forKey: "kilocw.myCallsign")
         d.set(myOperatorName, forKey: "kilocw.myOperatorName")
         d.set(myGridSquare.uppercased(), forKey: "kilocw.myGridSquare")
@@ -700,6 +721,48 @@ final class EngineViewModel: ObservableObject {
     func deleteProSign(id: UUID) {
         proSigns.removeAll(where: { $0.id == id })
         saveSettings()
+    }
+
+    /// @brief Pushes the active USB mode, HID profile, paddle mode, polarity swap, and buzzer toggle to a connected ESP32-S3 Keyer Hub (saved in NVS).
+    func applyKeyerHubHardwareConfig() {
+        saveSettings()
+        let usbMode: String
+        let hidProfile: String
+        switch keyerHubPreset {
+        case "KILOCW":
+            usbMode = "KILOCW"; hidProfile = "VBAND_CTRL"
+        case "HID_VBAND_CTRL":
+            usbMode = "HID"; hidProfile = "VBAND_CTRL"
+        case "HID_VBAND_BRACKET":
+            usbMode = "HID"; hidProfile = "VBAND_BRACKET"
+        case "HID_VAIL_RAW":
+            usbMode = "HID"; hidProfile = "VAIL_RAW"
+        case "HID_VAIL_IAMBIC":
+            usbMode = "HID"; hidProfile = "VAIL_IAMBIC"
+        case "HID_SINGLE_SPACE":
+            usbMode = "HID"; hidProfile = "SINGLE_SPACE"
+        case "HID_SINGLE_PERIOD":
+            usbMode = "HID"; hidProfile = "SINGLE_PERIOD"
+        case "HID_SINGLE_ENTER":
+            usbMode = "HID"; hidProfile = "SINGLE_ENTER"
+        case "WINKEY":
+            usbMode = "WINKEY"; hidProfile = "VBAND_CTRL"
+        default:
+            usbMode = "KILOCW"; hidProfile = "VBAND_CTRL"
+        }
+
+        let applied = usbMode.withCString { mPtr in
+            hidProfile.withCString { hPtr in
+                keyerHubPaddleMode.withCString { pPtr in
+                    kilocw_configure_keyer_hub(handle, mPtr, hPtr, pPtr, keyerHubPaddleSwap, keyerHubBuzzerEnabled)
+                }
+            }
+        }
+        if applied {
+            keyerHubConfigStatus = "Pushed \(keyerHubPreset) / \(keyerHubPaddleMode) to ESP32-S3 NVS"
+        } else {
+            keyerHubConfigStatus = "Saved locally — connect KiloCW Keyer Hub over USB to push"
+        }
     }
 
     /// @brief Marshals OrdnanceOS sync configuration into a `KiloCWOrdnanceConfig` struct and applies it to `libkilocw_core`.
@@ -1741,6 +1804,9 @@ final class EngineViewModel: ObservableObject {
         if wfCount > 0 {
             waterfallBuffer.push(flatRows: wfScratch, count: wfCount)
         }
+
+        // Drain `\x03<char>` locally hand-keyed physical paddle echoes into the live TX chat bubble.
+        _ = kilocw_poll_keyer_paddle_echo(handle, nil, 0)
 
         // Pull ephemeral chat-room messages and only publish when content actually changed to avoid extra SwiftUI diffs.
         let chatCount = Int(kilocw_get_chat_messages(handle, &chatScratch, chatScratch.count))

@@ -898,9 +898,12 @@ private:
             }
         }
 
-        // Poll any echoed live TX characters from a connected KiloCW Keyer Hub.
+        // Poll echoed live TX characters and `\x03<char>` hand-keyed paddle characters from a connected KiloCW Keyer Hub.
         if (serial_keyer_.is_open()) {
-            (void)serial_keyer_.poll_rx_echo();
+            const std::string paddle_echo = serial_keyer_.poll_paddle_echo();
+            if (!paddle_echo.empty()) {
+                engine_.inject_paddle_echo_text(paddle_echo);
+            }
         }
         ::InvalidateRect(hwnd_, nullptr, FALSE);
     }

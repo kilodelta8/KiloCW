@@ -100,6 +100,13 @@ public:
     /// @return Newly received UTF-8/ASCII bytes (empty if none available).
     std::string poll_rx_echo();
 
+    /// @brief Non-blockingly drains `\x03<char>` locally hand-keyed paddle echo characters.
+    /// @return Decoded physical paddle characters emitted by the KiloCW Keyer Hub.
+    std::string poll_paddle_echo();
+
+    /// @brief Sends a single SOH-framed (`\x01<command>\n`) control command to the KiloCW Keyer Hub.
+    bool send_hub_control(const std::string& command);
+
     /// @brief Returns whether the active connection passed the `KILOCW_KEYER_V1` hardware handshake.
     bool is_kilocw_native() const noexcept { return kilocw_native_.load(std::memory_order_acquire); }
 
@@ -131,6 +138,8 @@ private:
     std::string port_name_;
     std::string firmware_banner_;
     std::string last_error_;
+    uint8_t prev_echo_prefix_ = 0;
+    std::string pending_paddle_echo_;
 };
 
 }  // namespace kilocw::windows_hal

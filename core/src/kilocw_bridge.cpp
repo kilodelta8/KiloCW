@@ -560,6 +560,41 @@ KiloCWKeyerStatus kilocw_get_keyer_status(const KiloCWEngineHandle* handle) {
     return out;
 }
 
+/// @brief Polls `\x03<char>` hand-keyed physical paddle characters from a connected KiloCW Keyer Hub.
+size_t kilocw_poll_keyer_paddle_echo(KiloCWEngineHandle* handle,
+                                     char* out_buf,
+                                     size_t buf_size) {
+    if (!handle || !handle->engine) {
+        if (out_buf && buf_size > 0) out_buf[0] = '\0';
+        return 0;
+    }
+    const std::string echoed = handle->engine->poll_keyer_paddle_echo();
+    if (out_buf && buf_size > 0) {
+        const size_t n = std::min(echoed.size(), buf_size - 1);
+        std::memcpy(out_buf, echoed.data(), n);
+        out_buf[n] = '\0';
+    }
+    return echoed.size();
+}
+
+/// @brief Pushes USB mode, HID profile, paddle mode, polarity swap, and buzzer config to a connected KiloCW Keyer Hub.
+bool kilocw_configure_keyer_hub(KiloCWEngineHandle* handle,
+                                const char* usb_mode,
+                                const char* hid_profile,
+                                const char* paddle_mode,
+                                bool swap_paddles,
+                                bool buzzer_enabled) {
+    if (!handle || !handle->engine) {
+        return false;
+    }
+    return handle->engine->configure_keyer_hub(
+        safe_str(usb_mode),
+        safe_str(hid_profile),
+        safe_str(paddle_mode),
+        swap_paddles,
+        buzzer_enabled);
+}
+
 /// @brief Enqueues a NUL-terminated text line into the CW TX queue.
 /// @param handle Engine handle.
 /// @param text ASCII message line to send.

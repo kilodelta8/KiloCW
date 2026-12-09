@@ -1,8 +1,8 @@
 # KiloCW — Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
 
-> **Alpha Testing Notice:** KiloCW (`v0.1.6-alpha`) is in active alpha testing. Use at your own risk, report bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`, and watch for regular updates!
+> **Alpha Testing Notice:** KiloCW (`v0.1.7-alpha`) is in active alpha testing. Use at your own risk, report bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`, and watch for regular updates!
 
-**KiloCW** is a fast, ultra-lightweight, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and rapid ADIF 3.1.4 QSO logger built on a zero-dependency **C++20 DSP & protocol core (`libkilocw_core`)** with native front-ends for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, **Windows 10/11 (Win32 + Direct2D/Direct3D11 + WASAPI)**, and **Linux (ALSA / PipeWire / PulseAudio)**.
+**KiloCW** is a fast, ultra-lightweight, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and rapid ADIF 3.1.4 QSO logger built on a zero-dependency **C++20 DSP & protocol core (`libkilocw_core`)** with native front-ends for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, **Windows 10/11 (Win32 + Direct2D/Direct3D11 + WASAPI)**, and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
 
 ![KiloCW Main Workspace](assets/MainScreen_TestActivity001.png)
 
@@ -87,12 +87,18 @@ The interactive PowerShell installer checks for CMake and MSVC Build Tools (with
 
 ---
 
-### KiloCW Keyer Hub (ESP32-S3 + YouKits HB-1B Mk3)
+### KiloCW Keyer Hub (Universal ESP32-S3 Multi-Mode USB CW Interface)
 
-KiloCW pairs seamlessly with the open-hardware **KiloCW Keyer Hub** — a pocket-sized **Seeed Studio XIAO ESP32-S3 + PC817 optocoupler** USB-C keyer and TRS audio interface engineered for QRP field transceivers like the **YouKits HB-1B Mk3** (and any rig with a 3.5mm straight-key jack).
-- Automatic USB plug-and-play handshake (`\x01ID?` → `KILOCW_KEYER_V1:HB1B`) across macOS, Linux, and Windows.
-- Live speed sync (`\x01WPM:`), character-by-character framing (`\x02<char>`), and instant hardware abort (`0x18`).
-- Full schematic, BOM, wiring diagram, enclosure notes, and Arduino/ESP32-S3 firmware: **[`hardware/kilocw-keyer/README.md`](hardware/kilocw-keyer/README.md)**.
+KiloCW pairs seamlessly with the open-hardware **KiloCW Keyer Hub** — a pocket-sized **Seeed Studio XIAO ESP32-S3 + PC817 optocoupler + EI14 600:600 / CM108 isolated audio hub** engineered for QRP field transceivers like the **YouKits HB-1B Mk3** (and any rig with a 3.5mm straight-key jack).
+
+Best of all, the KiloCW Keyer Hub is **not locked to KiloCW alone**. Using a native **composite TinyUSB stack** (`USBCDC` + boot-compatible `USBHIDKeyboard` + `<100 mA` low-power mobile enumeration) and onboard **NVS flash memory**, a single click of the physical Mode Button (`GPIO7`) or KiloCW's **Settings → Keyer → Keyer Hub Hardware** switches it into a universal plug-and-play CW interface with **zero drivers**:
+
+- **Mode 1 — KiloCW Native Serial + Audio Hub:** Automatic handshake (`\x01ID?` → `KILOCW_KEYER_V1:HB1B`), live WPM sync (`5–60 WPM`), host text TX (`\x02<char>`), `<250 µs` hardware abort (`0x18`), isolated rig keying, **and** onboard physical paddle/straight-key decoding (`\x03<char>`) so hand-keyed transmissions appear live inside KiloCW's TX chat bubbles and ADIF `<NOTES>`.
+- **Mode 2 — Universal Browser & Mobile USB HID Keyer (Zero Drivers):** Works out-of-the-box with physical paddles or straight keys across:
+  - **Web CW Platforms:** [VBand](https://hamradio.solutions/vband) (`Left/Right Ctrl` or `[` / `]`), [Vail](https://vail.woozle.org) (raw dual-paddle Vail Adapter or onboard Iambic A/B), [MorseChat](https://morse.halb.it), [Morse Me Please](https://morsemeplease.com), [Ham Radio Duo CW Bot](https://cw-bot.hamradioduo.com), and **OpenShack CW Chat**.
+  - **Mobile Apps (iOS / iPadOS / Android):** Dong Digital **`Morse Chat`**, **`MorseKeyer`** (iOS/iPadOS), and **`CW Studio`** (Android) — powered directly over USB-C / Lightning with `<100 mA` enumeration.
+- **Mode 3 — K3NG / K1EL Winkeyer2 Serial Emulation:** Plug-and-play Winkeyer2 compatibility for **CWCom / MorseKOB**, **N1MM+**, **Fldigi**, **SkookumLogger**, and legacy telegraphy / contest loggers.
+- Full schematic, `GPIO4`–`GPIO9` pinout, `EI14 600:600` + `CM108` RX audio wiring, Mode/LED quick-reference table, BOM, and ESP32-S3 firmware: **[`hardware/kilocw-keyer/README.md`](hardware/kilocw-keyer/README.md)**.
 
 ---
 

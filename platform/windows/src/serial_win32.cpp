@@ -385,7 +385,7 @@ void Win32SerialKeyer::set_wpm(float wpm) {
     if (!handle_) {
         return;
     }
-    const int clamped = std::clamp(static_cast<int>(wpm + 0.5f), 5, 45);
+    const int clamped = std::clamp(static_cast<int>(wpm + 0.5f), 5, 60);
     char cmd[24];
     const int n = std::snprintf(cmd, sizeof(cmd), "\x01" "WPM:%d\n", clamped);
     if (n > 0) {
@@ -441,9 +441,52 @@ std::string Win32SerialKeyer::poll_rx_echo() {
     if (!handle_) {
         return {};
     }
-    return read_overlapped_locked(64, 0);
+    const std::string raw = read_overlapped_locked(128, 0);
+    std::string tx_echo;
+    for (unsigned char b : raw) {
+        if (prev_echo_prefix_ == 0x02) {
+            tx_echo.push_back(static_cast<char>(b));
+            prev_echo_prefix_ = 0;
+        } else if (prev_echo_prefix_ == 0x03) {
+            pending_paddle_echo_.push_back(static_cast<char>(b));
+            prev_echo_prefix_ = 0;
+        } else if (b == 0x02 || b == 0x03) {
+            prev_echo_prefix_ = b;
+        }
+    }
+    return tx_echo;
 #else
+    (void)prev_echo_prefix_;
     return {};
+#endif
+}
+
+std::string Win32SerialKeyer::poll_paddle_echo() {
+    (void)poll_rx_echo();
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string out;
+    out.swap(pending_paddle_echo_);
+    return out;
+}
+
+bool Win32SerialKeyer::send_hub_control(const std::string& command) {
+#if defined(_WIN32)
+    if (command.empty() || !open_.load(std::memory_order_acquire) || !kilocw_native_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!handle_) {
+        return false;
+    }
+    std::string frame;
+    frame.reserve(command.size() + 2);
+    frame.push_back('\x01');
+    frame.append(command);
+    frame.push_back('\n');
+    return write_overlapped_locked(frame.data(), frame.size(), 50);
+#else
+    (void)command;
+    return false;
 #endif
 }
 

@@ -721,6 +721,33 @@ void test_v017_turn_bubbles_and_station_profile() {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
+/// @brief Verifies Keyer Hub `\x03` physical paddle echo routing into TX chat bubbles + ADIF `<NOTES>` and C ABI hub configuration.
+void test_keyer_hub_paddle_echo_and_config() {
+    kilocw::KiloCWEngine eng(48000);
+    eng.set_operating_freq_mhz("7.030");
+    eng.inject_paddle_echo_text("DE KD8UFZ K");
+
+    const auto chat = eng.chat_snapshot();
+    CHECK(chat.size() == 1, "Paddle echo must create one TX chat bubble");
+    CHECK(chat[0].direction == kilocw::ChatDirection::Tx, "Paddle echo bubble must be TX direction");
+    CHECK(chat[0].text.find("DE KD8UFZ K") != std::string::npos, "TX bubble must contain echoed paddle text");
+
+    const std::string notes = eng.active_qso_chat_notes();
+    CHECK(notes.find("DE KD8UFZ K") != std::string::npos, "ADIF <NOTES> must include hand-keyed paddle echo");
+
+    // Verify C ABI hub configuration behavior with simulated keyer off vs on.
+    KiloCWEngineHandle* h = kilocw_create(48000);
+    CHECK(!kilocw_configure_keyer_hub(h, "HID", "VBAND_CTRL", "IAMBIC_B", false, true),
+          "Hub config must return false when no keyer is connected or simulated");
+    kilocw_set_simulated_kilocw_keyer(h, true);
+    CHECK(kilocw_configure_keyer_hub(h, "HID", "VBAND_CTRL", "IAMBIC_B", true, true),
+          "Hub config must return true when simulated KiloCW Keyer Hub is active");
+    char echo_buf[32] = {};
+    CHECK(kilocw_poll_keyer_paddle_echo(h, echo_buf, sizeof(echo_buf)) == 0,
+          "Polling paddle echo on simulated keyer should safely return 0");
+    kilocw_destroy(h);
+}
+
 }  // namespace
 
 /// @brief Entry point executing all KiloCW core unit and integration tests and returning 0 on full pass.
@@ -746,6 +773,7 @@ int main() {
         test_self_healing_dsp_and_adif_backup_and_filters();
         test_error_reporter_urls();
         test_v017_turn_bubbles_and_station_profile();
+        test_keyer_hub_paddle_echo_and_config();
     } catch (const std::exception& e) {
         std::cerr << "[FAIL] Uncaught exception: " << e.what() << "\n";
         return 1;

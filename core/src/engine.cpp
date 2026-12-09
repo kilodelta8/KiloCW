@@ -505,6 +505,48 @@ KeyerStatus KiloCWEngine::keyer_status() const {
     return s;
 }
 
+/// @brief Polls `\x03<char>` locally hand-keyed paddle echoes from the connected KiloCW Keyer Hub and appends them to the TX chat bubble.
+std::string KiloCWEngine::poll_keyer_paddle_echo() {
+    const std::string echoed = serial_keyer_.poll_paddle_echo();
+    if (!echoed.empty()) {
+        inject_paddle_echo_text(echoed);
+    }
+    return echoed;
+}
+
+/// @brief Injects decoded hand-keyed paddle echo text into the active TX chat bubble and ADIF `<NOTES>` stream.
+void KiloCWEngine::inject_paddle_echo_text(const std::string& text) {
+    if (text.empty()) {
+        return;
+    }
+    std::string freq;
+    std::string band;
+    {
+        std::lock_guard<std::mutex> lock(rx_mu_);
+        freq = operating_freq_mhz_;
+        band = operating_band_;
+    }
+    for (char ch : text) {
+        chat_transcript_.append_tx_char(ch, freq, band);
+    }
+}
+
+/// @brief Configures the connected ESP32-S3 KiloCW Keyer Hub multi-mode USB, HID mapping, paddle mode, polarity swap, and buzzer.
+bool KiloCWEngine::configure_keyer_hub(const std::string& usb_mode,
+                                       const std::string& hid_profile,
+                                       const std::string& paddle_mode,
+                                       bool swap_paddles,
+                                       bool buzzer_enabled) {
+    if (serial_keyer_.is_open()) {
+        return serial_keyer_.configure_kilocw_hub(
+            usb_mode, hid_profile, paddle_mode, swap_paddles, buzzer_enabled);
+    }
+    if (simulated_keyer_enabled_.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    return false;
+}
+
 /// @brief Enqueues a line of text for CW transmission if the keyer presence gate is unlocked.
 /// @param text ASCII message line to enqueue.
 /// @return Monotonic TX queue item ID, or 0 if rejected by the presence gate or empty.

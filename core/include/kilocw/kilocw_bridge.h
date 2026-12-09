@@ -467,6 +467,30 @@ bool kilocw_auto_connect_usb_keyer(KiloCWEngineHandle* handle,
 /// @return Populated `KiloCWKeyerStatus` struct.
 KiloCWKeyerStatus kilocw_get_keyer_status(const KiloCWEngineHandle* handle);
 
+/// @brief Polls `\x03<char>` hand-keyed physical paddle characters from a connected KiloCW Keyer Hub and routes them to the TX chat bubble.
+/// @param handle Valid engine handle.
+/// @param out_buf Optional destination buffer for copied echoed characters (may be `NULL`).
+/// @param buf_size Capacity of `out_buf` including null terminator.
+/// @return Number of hand-keyed paddle characters echoed during this poll.
+size_t kilocw_poll_keyer_paddle_echo(KiloCWEngineHandle* handle,
+                                     char* out_buf,
+                                     size_t buf_size);
+
+/// @brief Sends persistent NVS configuration frames to a connected ESP32-S3 KiloCW Keyer Hub.
+/// @param handle Valid engine handle.
+/// @param usb_mode `"KILOCW"`, `"HID"`, or `"WINKEY"`.
+/// @param hid_profile `"VBAND_CTRL"`, `"VBAND_BRACKET"`, `"VAIL_RAW"`, `"VAIL_IAMBIC"`, `"SINGLE_SPACE"`, `"SINGLE_PERIOD"`, or `"SINGLE_ENTER"`.
+/// @param paddle_mode `"STRAIGHT"`, `"IAMBIC_A"`, `"IAMBIC_B"`, or `"ULTIMATIC"`.
+/// @param swap_paddles `true` to swap Dit/Dah paddle polarity (`Reverse`), `false` for `Normal`.
+/// @param buzzer_enabled `true` to enable local piezo sidetone buzzer (`GPIO9`).
+/// @return `true` if applied to a connected (or simulated) KiloCW Keyer Hub; `false` otherwise.
+bool kilocw_configure_keyer_hub(KiloCWEngineHandle* handle,
+                                const char* usb_mode,
+                                const char* hid_profile,
+                                const char* paddle_mode,
+                                bool swap_paddles,
+                                bool buzzer_enabled);
+
 /// @brief Enqueues a complete text line into the TX FIFO (respects Keyer Presence Gate).
 /// @param handle Valid engine handle.
 /// @param text Null-terminated ASCII text line to key.

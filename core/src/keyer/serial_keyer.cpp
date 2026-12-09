@@ -301,7 +301,9 @@ bool SerialKeyer::open_with_profile(const std::string& device_path,
     active_profile_ = profile;
     last_known_profile_ = profile;
     had_connection_ = true;
-    prev_echo_marker_ = false;
+    prev_echo_prefix_ = 0;
+    pending_tx_echo_.clear();
+    pending_paddle_echo_.clear();
     fd_.store(fd, std::memory_order_relaxed);
     last_key_down_ = false;
     ptt_active_ = false;
@@ -378,7 +380,9 @@ void SerialKeyer::close() {
     last_key_down_ = false;
     ptt_active_ = false;
     had_connection_ = false;
-    prev_echo_marker_ = false;
+    prev_echo_prefix_ = 0;
+    pending_tx_echo_.clear();
+    pending_paddle_echo_.clear();
     device_path_.clear();
     firmware_banner_.clear();
     active_profile_ = KeyerProfile{};
@@ -511,7 +515,8 @@ void SerialKeyer::set_key_down(bool down) {
 /// @brief Synchronizes the transmit speed in WPM to the hardware keyer firmware (and caches it for reconnect).
 /// @param wpm Desired transmit speed in WPM (clamped to `[kMinWpm, kMaxWpm]` and rounded to nearest integer).
 void SerialKeyer::set_wpm(float wpm) {
-    const int rounded = static_cast<int>(std::clamp(wpm, kMinWpm, kMaxWpm) + 0.5f);
+    const float max_hw_wpm = (active_profile_.protocol == KeyerProtocol::KiloCwNative) ? 60.0f : kMaxWpm;
+    const int rounded = static_cast<int>(std::clamp(wpm, kMinWpm, max_hw_wpm) + 0.5f);
     {
         std::lock_guard<std::mutex> lock(mu_);
         // Always cache last_wpm_ so an auto-reconnect restores the operator's chosen speed.
@@ -661,36 +666,107 @@ bool SerialKeyer::check_health_and_reconnect() {
 #endif
 }
 
-/// @brief Non-blockingly reads STX-framed (`0x02 <char>`) character-progress echo bytes from a KiloCW Native keyer.
-/// @return String of characters echoed by the hardware firmware since the previous poll.
-std::string SerialKeyer::poll_progress_echo() {
-    std::string echoed;
+/// @brief Non-blockingly reads from an open KiloCW Native serial port and demultiplexes `\x02` TX and `\x03` paddle echoes.
+/// @note Caller must hold `mu_`.
+void SerialKeyer::drain_serial_echoes_locked() {
 #if !defined(_WIN32)
-    if (fd_.load(std::memory_order_relaxed) < 0) {
-        return echoed;
-    }
-    std::lock_guard<std::mutex> lock(mu_);
     const int fd = fd_.load(std::memory_order_relaxed);
-    // Only the KiloCW Native protocol emits 0x02 STX progress echo frames.
     if (fd < 0 || active_profile_.protocol != KeyerProtocol::KiloCwNative) {
-        return echoed;
+        return;
     }
-    char buf[64];
+    char buf[128];
     const ssize_t n = ::read(fd, buf, sizeof(buf));
     if (n > 0) {
-        // Stateful 2-byte parser handles split reads where 0x02 arrives at the end of one read and the char in the next.
         for (ssize_t i = 0; i < n; ++i) {
-            const unsigned char b = static_cast<unsigned char>(buf[i]);
-            if (prev_echo_marker_) {
-                echoed.push_back(static_cast<char>(b));
-                prev_echo_marker_ = false;
-            } else if (b == 0x02) {
-                prev_echo_marker_ = true;
+            const uint8_t b = static_cast<uint8_t>(buf[i]);
+            if (prev_echo_prefix_ == 0x02) {
+                pending_tx_echo_.push_back(static_cast<char>(b));
+                prev_echo_prefix_ = 0;
+            } else if (prev_echo_prefix_ == 0x03) {
+                pending_paddle_echo_.push_back(static_cast<char>(b));
+                prev_echo_prefix_ = 0;
+            } else if (b == 0x02 || b == 0x03) {
+                prev_echo_prefix_ = b;
             }
         }
     }
 #endif
+}
+
+/// @brief Non-blockingly reads STX-framed (`0x02 <char>`) character-progress echo bytes from a KiloCW Native keyer.
+/// @return String of characters echoed by the hardware firmware since the previous poll.
+std::string SerialKeyer::poll_progress_echo() {
+    if (fd_.load(std::memory_order_relaxed) < 0) {
+        return {};
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    drain_serial_echoes_locked();
+    std::string echoed;
+    echoed.swap(pending_tx_echo_);
     return echoed;
+}
+
+/// @brief Non-blockingly reads ETX-framed (`0x03 <char>`) locally hand-keyed paddle echo characters.
+/// @return String of decoded physical paddle/straight-key characters received since the previous poll.
+std::string SerialKeyer::poll_paddle_echo() {
+    if (fd_.load(std::memory_order_relaxed) < 0) {
+        return {};
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    drain_serial_echoes_locked();
+    std::string echoed;
+    echoed.swap(pending_paddle_echo_);
+    return echoed;
+}
+
+/// @brief Sends a single SOH-framed (`\x01<command>\n`) control command to a connected KiloCW Keyer Hub.
+bool SerialKeyer::send_hub_control(const std::string& command) {
+    if (command.empty() || fd_.load(std::memory_order_relaxed) < 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    if (fd_.load(std::memory_order_relaxed) < 0 ||
+        active_profile_.protocol != KeyerProtocol::KiloCwNative) {
+        return false;
+    }
+    std::string frame;
+    frame.reserve(command.size() + 2);
+    frame.push_back('\x01');
+    frame.append(command);
+    frame.push_back('\n');
+    write_bytes_locked(frame.data(), frame.size());
+    return true;
+}
+
+/// @brief Configures the connected ESP32-S3 KiloCW Keyer Hub operating mode, HID profile, paddle mode, swap, and buzzer.
+bool SerialKeyer::configure_kilocw_hub(const std::string& usb_mode,
+                                       const std::string& hid_profile,
+                                       const std::string& paddle_mode,
+                                       bool swap_paddles,
+                                       bool buzzer_enabled) {
+    if (fd_.load(std::memory_order_relaxed) < 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    if (fd_.load(std::memory_order_relaxed) < 0 ||
+        active_profile_.protocol != KeyerProtocol::KiloCwNative) {
+        return false;
+    }
+    auto send_cmd = [&](const std::string& payload) {
+        if (payload.empty()) return;
+        std::string frame;
+        frame.reserve(payload.size() + 2);
+        frame.push_back('\x01');
+        frame.append(payload);
+        frame.push_back('\n');
+        write_bytes_locked(frame.data(), frame.size());
+    };
+    if (!hid_profile.empty()) send_cmd("HID:" + hid_profile);
+    if (!paddle_mode.empty()) send_cmd("PADDLE:" + paddle_mode);
+    send_cmd(std::string("SWAP:") + (swap_paddles ? "1" : "0"));
+    send_cmd(std::string("BUZZER:") + (buzzer_enabled ? "1" : "0"));
+    if (!usb_mode.empty()) send_cmd("MODE:" + usb_mode);
+    return true;
 }
 
 }  // namespace kilocw::keyer

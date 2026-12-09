@@ -189,6 +189,62 @@ struct SettingsView: View {
                                 .frame(width: 56, alignment: .trailing)
                         }
                     }
+
+                    Section("KiloCW Keyer Hub Hardware (ESP32-S3 Composite USB & NVS)") {
+                        Picker("USB / HID Output Profile", selection: Binding(
+                            get: { vm.keyerHubPreset },
+                            set: { vm.keyerHubPreset = $0; vm.applyKeyerHubHardwareConfig() }
+                        )) {
+                            Text("Mode 1 — KiloCW Native Serial + Audio Hub").tag("KILOCW")
+                            Text("Mode 2 — VBand / HRD Bot (Left & Right Ctrl)").tag("HID_VBAND_CTRL")
+                            Text("Mode 2 — VBand Brackets ( [ / ] )").tag("HID_VBAND_BRACKET")
+                            Text("Mode 2 — Vail Adapter (Raw Dual Paddle Ctrl)").tag("HID_VAIL_RAW")
+                            Text("Mode 2 — Vail (Onboard Iambic → Left Ctrl)").tag("HID_VAIL_IAMBIC")
+                            Text("Mode 2 — Single-Key Spacebar (MorseChat / Mobile)").tag("HID_SINGLE_SPACE")
+                            Text("Mode 2 — Single-Key Period '.' (Web / Mobile)").tag("HID_SINGLE_PERIOD")
+                            Text("Mode 2 — Single-Key Enter (Web / Mobile)").tag("HID_SINGLE_ENTER")
+                            Text("Mode 3 — K3NG / Winkeyer2 Emulation (CWCom / N1MM)").tag("WINKEY")
+                        }
+
+                        Picker("Physical Paddle Keyer Mode", selection: Binding(
+                            get: { vm.keyerHubPaddleMode },
+                            set: { vm.keyerHubPaddleMode = $0; vm.applyKeyerHubHardwareConfig() }
+                        )) {
+                            Text("Straight Key").tag("STRAIGHT")
+                            Text("Iambic Mode A").tag("IAMBIC_A")
+                            Text("Iambic Mode B (Default)").tag("IAMBIC_B")
+                            Text("Ultimatic").tag("ULTIMATIC")
+                        }
+
+                        Toggle("Reverse Paddle Polarity (Swap Dit / Dah)", isOn: Binding(
+                            get: { vm.keyerHubPaddleSwap },
+                            set: { vm.keyerHubPaddleSwap = $0; vm.applyKeyerHubHardwareConfig() }
+                        ))
+
+                        Toggle("Enable Local Hardware Piezo Sidetone Buzzer (GPIO9)", isOn: Binding(
+                            get: { vm.keyerHubBuzzerEnabled },
+                            set: { vm.keyerHubBuzzerEnabled = $0; vm.applyKeyerHubHardwareConfig() }
+                        ))
+
+                        HStack {
+                            Button("Apply & Save to ESP32-S3 Flash") {
+                                vm.applyKeyerHubHardwareConfig()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(red: 0.98, green: 0.72, blue: 0.16))
+
+                            if !vm.keyerHubConfigStatus.isEmpty {
+                                Text(vm.keyerHubConfigStatus)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Text("Settings persist in ESP32-S3 NVS flash so the Keyer Hub boots straight into VBand, Vail, MorseChat, or iOS/Android mobile mode even without KiloCW running. Physical button GPIO7 also cycles modes 1→2→3.")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
                 }
                 .formStyle(.grouped)
                 .tabItem { Label("Keyer", systemImage: "cable.connector.horizontal") }
