@@ -111,7 +111,7 @@ private:
         /// @brief Remaining duration of this segment in milliseconds.
         double duration_ms;
         /// @brief True on the final segment of a character to increment `TxQueueItem::chars_sent`.
-        bool advances_char;  // true on final segment of a character
+        bool advances_char;
     };
 
     /// @brief Transitions the next `Queued` item to `Sending` when no item is currently active.

@@ -46,22 +46,17 @@ public:
     /// @param x Input sample value.
     /// @return Filtered output sample, or `0.0f` if non-finite arithmetic was detected and cleared.
     inline float process(float x) noexcept {
-        // Guard against NaN/Inf inputs from upstream audio hardware or drivers by clamping to silence.
         if (!std::isfinite(x)) {
             x = 0.0f;
         }
-        // Compute current output from feedforward tap b0 and first delay state z1_.
         const float y = b0_ * x + z1_;
-        // Update first delay state with b1 feedforward, a1 feedback, and previous second delay state.
         z1_ = b1_ * x - a1_ * y + z2_;
-        // Update second delay state with b2 feedforward and a2 feedback.
         z2_ = b2_ * x - a2_ * y;
-        // Self-heal if numerical instability or overflow produced non-finite output or delay states.
+        // Reset state on overflow/NaN so the IIR section cannot latch non-finite values.
         if (!std::isfinite(y) || !std::isfinite(z1_) || !std::isfinite(z2_)) {
             reset();
             return 0.0f;
         }
-        // Return the validated filtered sample.
         return y;
     }
 

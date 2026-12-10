@@ -81,7 +81,7 @@ struct TxQueueItemModel: Identifiable, Equatable {
     /// @brief Unique monotonic queue item identifier assigned by `libkilocw_core`.
     let id: UInt64
     /// @brief Queue lifecycle state: `0` = Queued, `1` = Sending, `2` = Sent, `3` = Aborted.
-    let state: Int32  // 0=Queued, 1=Sending, 2=Sent, 3=Aborted
+    let state: Int32
     /// @brief Number of characters already keyed out of `text`.
     let charsSent: Int
     /// @brief Uppercase CW payload text for this queue entry.
@@ -315,7 +315,7 @@ final class EngineViewModel: ObservableObject {
     /// @brief Active TX character speed in WPM (`5`–`45` WPM).
     @Published var txWpm: Float = 20.0
     /// @brief Optional Farnsworth inter-character spacing speed (`0` = disabled).
-    @Published var farnsworthWpm: Float = 0.0  // 0 = disabled
+    @Published var farnsworthWpm: Float = 0.0
     /// @brief When `true`, TX WPM automatically tracks the decoded RX station's `estimatedWpm`.
     @Published var txSyncToRx: Bool = true
     /// @brief Built-in TX audio sidetone monitor gain (`0.0`–`1.0`).
@@ -526,15 +526,13 @@ final class EngineViewModel: ObservableObject {
             }
         }
 
-        // Start sidetone audio output immediately (wrapped in ObjC exception guard; renders silence when idle).
+        // Start sidetone output immediately (renders silence when idle; ObjC exception-guarded).
         outputAudioActive = audioManager.startOutput()
 
-        // NOTE: Live CoreAudio input auto-start is intentionally deferred out of `init()` into
-        // `performDeferredStartupAudioAutoStart()` (invoked by `ContentView`'s `.task` after the
-        // SwiftUI WindowGroup mounts) so macOS 15 Sequoia renders the UI cleanly and prompts for
-        // `NSMicrophoneUsageDescription` before opening AUHAL input.
+        // Defer live CoreAudio input start out of init() into performDeferredStartupAudioAutoStart()
+        // (called from ContentView.task) so macOS 15 renders the window before prompting for mic access.
 
-        // 60 Hz UI/waterfall/telemetry timer added to `.common` run-loop mode so live tracking continues during menu/slider drags.
+        // Add to .common mode so 60 Hz polling keeps running during menu and slider tracking.
         uiTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.pollEngine()
@@ -544,7 +542,6 @@ final class EngineViewModel: ObservableObject {
             RunLoop.main.add(t, forMode: .common)
         }
 
-        // 1 Hz UTC wall-clock timer for the QSL logger telemetry strip.
         utcTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshUtcClock()
@@ -554,9 +551,7 @@ final class EngineViewModel: ObservableObject {
             RunLoop.main.add(t, forMode: .common)
         }
 
-        // Self-Healing Watchdog Timer (250 ms):
-        //   - Detects stalled CoreAudio input callbacks within 500 ms & seamlessly re-binds/restarts
-        //   - Monitors USB serial keyer health & automatically reconnects on RF/cable drop
+        // 250 ms watchdog: restarts stalled CoreAudio input (>500 ms) and polls dropped USB keyers.
         watchdogTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.runSelfHealingWatchdog()
@@ -567,7 +562,7 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    /// @brief Invalidates all timers, detaches hot-plug monitors, halts CoreAudio, wipes ephemeral RAM chat, and destroys the C++ engine.
+    /// @brief Invalidates timers, stops hot-plug monitors and CoreAudio, clears RAM chat, and destroys the C++ engine.
     deinit {
         uiTimer?.invalidate()
         utcTimer?.invalidate()
@@ -576,7 +571,6 @@ final class EngineViewModel: ObservableObject {
         audioManager.stopDeviceChangeMonitoring()
         audioManager.stopInput()
         audioManager.stopOutput()
-        // Ephemeral chat buffer is wiped strictly in RAM on destroy.
         kilocw_clear_chat(handle)
         kilocw_destroy(handle)
     }
@@ -839,14 +833,13 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    /// @brief Deferred post-window-mount audio auto-start called from `ContentView`'s `.task`.
-    ///        Requests macOS microphone permission cleanly if `.notDetermined`, refreshes the 5-tier
-    ///        priority chain, and automatically starts capture with zero button clicks.
+    /// @brief Deferred post-window-mount audio auto-start called from `ContentView.task`.
+    ///        Requests microphone permission if `.notDetermined`, refreshes the 5-tier priority chain, and starts capture.
     func performDeferredStartupAudioAutoStart() async {
         guard !didScheduleDeferredAudioStart else { return }
         didScheduleDeferredAudioStart = true
 
-        // Allow SwiftUI's initial layout pass to settle cleanly before touching AUHAL.
+        // Let SwiftUI finish its first layout pass before opening AUHAL.
         try? await Task.sleep(nanoseconds: 120_000_000)
 
         let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -869,20 +862,19 @@ final class EngineViewModel: ObservableObject {
             return
         }
 
-        // Re-scan CoreAudio after permission confirmation so macOS exposes valid channel counts.
+        // Re-scan after permission grant so CoreAudio reports actual channel counts.
         refreshAudioDevices(autoRouteKiloCw: true)
         if !userManuallyStoppedAudio && !isTestSignalOn && selectedDeviceID != 0 {
             startAudioInput(autoStarted: true)
         }
     }
 
-    /// @brief 250 ms self-healing watchdog recovering transient startup failures, stalled CoreAudio
-    ///        input streams (>500 ms silent callbacks), and periodically probing USB serial keyer health.
+    /// @brief 250 ms watchdog recovering transient startup failures, stalled CoreAudio input (>500 ms), and dropped USB keyers.
     private func runSelfHealingWatchdog() {
-        // 0. Self-healing retry when initial startup audio hit a transient macOS 15 device quirk.
+        // Retry startup audio after transient macOS 15 init failures (~2 s cadence).
         if pendingAudioAutoRetry && !isAudioRunning && !userManuallyStoppedAudio && !isTestSignalOn {
             audioRetryTick += 1
-            if audioRetryTick >= 8 {  // retry every ~2.0 seconds
+            if audioRetryTick >= 8 {  // ~2.0 s
                 audioRetryTick = 0
                 refreshAudioDevices(autoRouteKiloCw: true)
                 if selectedDeviceID != 0 {
@@ -893,7 +885,7 @@ final class EngineViewModel: ObservableObject {
             audioRetryTick = 0
         }
 
-        // 1. Audio Stream Watchdog: detect stalled CoreAudio callbacks within 500 ms and seamlessly recover.
+        // Restart input if CoreAudio callbacks stall for >500 ms.
         if isAudioRunning && !isTestSignalOn && kilocw_check_audio_stall(handle, 500) {
             kilocw_record_audio_recovery(handle)
             watchdogRecoveries = Int(kilocw_get_watchdog_recoveries(handle))
@@ -906,7 +898,7 @@ final class EngineViewModel: ObservableObject {
             showWatchdogToast("Self-healed stalled audio stream (#\(watchdogRecoveries))")
         }
 
-        // 2. Serial Keyer Watchdog (every ~1.5 s): auto-reconnect dropped USB keyer without crashing.
+        // Poll serial keyer health every ~1.5 s to recover from RF or cable drops.
         serialWatchdogTick += 1
         if serialWatchdogTick >= 6 {
             serialWatchdogTick = 0
@@ -956,8 +948,8 @@ final class EngineViewModel: ObservableObject {
         setSpeakerMonitorEnabled(shouldMonitor)
     }
 
-    /// @brief Enables or disables live incoming RX speaker pass-through and ensures output audio is running when enabled.
-    /// @param enabled `true` to route incoming RX audio to Mac speakers; `false` to mute pass-through.
+    /// @brief Enables or disables RX speaker pass-through and starts output audio if needed.
+    /// @param enabled `true` to route incoming RX audio to speakers; `false` to mute pass-through.
     func setSpeakerMonitorEnabled(_ enabled: Bool) {
         isSpeakerMonitorOn = enabled
         kilocw_set_speaker_monitor_enabled(handle, enabled)
@@ -1138,10 +1130,10 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
-    /// @brief Selects a specific CoreAudio `AudioDeviceID`, updates routing metadata/monitor policy, and seamlessly switches live capture if running.
+    /// @brief Selects a CoreAudio `AudioDeviceID`, updates routing/monitor policy, and restarts live capture if running.
     /// @param devID Target CoreAudio `AudioDeviceID`.
-    /// @param applyMonitorDefault When `true`, applies the acoustic-feedback-safe speaker monitor default for this device.
-    /// @param userInitiated When `true`, records an explicit user choice so lower-priority auto-routing won't override it.
+    /// @param applyMonitorDefault When `true`, applies the feedback-safe speaker monitor default for this device.
+    /// @param userInitiated When `true`, marks an explicit user pick so lower-priority auto-routing won't override it.
     func selectAudioDevice(_ devID: AudioDeviceID, applyMonitorDefault: Bool = true, userInitiated: Bool = true) {
         if userInitiated {
             userManuallySelectedDevice = true
@@ -1478,13 +1470,12 @@ final class EngineViewModel: ObservableObject {
         refreshKeyerStatus()
     }
 
-    /// @brief IOKit hot-plug callback handler: cleanly closes an unplugged keyer (re-engaging Presence Gate)
-    ///        or auto-probes newly attached USB serial keyers.
+    /// @brief IOKit hot-plug handler: closes an unplugged keyer (re-engaging Presence Gate) or auto-probes new ones.
     private func handleUsbSerialHotPlug() {
         let currentPorts = SerialPortEnumerator.listPorts()
         serialPorts = currentPorts
 
-        // If active serial port was unplugged, cleanly disconnect & engage presence gate.
+        // Close the open handle if its serial node disappeared, re-engaging the presence gate.
         if kilocw_is_serial_keyer_open(handle) {
             let status = kilocw_get_keyer_status(handle)
             let activePath = readCString(status.device_path)
@@ -1791,24 +1782,22 @@ final class EngineViewModel: ObservableObject {
 
     // MARK: - 60 Hz Engine Poll
 
-    /// @brief Main 60 Hz display-tick poll draining waterfall FFT rows, updating ephemeral chat bubbles,
-    ///        and refreshing audio meters, decoder WPM/SNR telemetry, TX key-down state, and FIFO queue items.
+    /// @brief 60 Hz display poll draining waterfall rows, chat bubbles, meters, telemetry, and TX queue state.
     private func pollEngine() {
-        // Fallback synthesis pump so offline test signal / TX keyer still advance even without an output audio device.
+        // Clock synthesis on the 60 Hz timer when no output audio device is active.
         if !outputAudioActive && (isTestSignalOn || isTxTransmitting) {
             kilocw_render_tx_audio(handle, &fallbackTestAudioBuf, fallbackTestAudioBuf.count, 48000)
         }
 
-        // Drain newly computed waterfall rows from C++ core and push them into the Metal ring buffer.
         let wfCount = Int(kilocw_drain_waterfall_rows(handle, &wfScratch, 32))
         if wfCount > 0 {
             waterfallBuffer.push(flatRows: wfScratch, count: wfCount)
         }
 
-        // Drain `\x03<char>` locally hand-keyed physical paddle echoes into the live TX chat bubble.
+        // Pull \x03<char> physical paddle echoes into the TX chat bubble.
         _ = kilocw_poll_keyer_paddle_echo(handle, nil, 0)
 
-        // Pull ephemeral chat-room messages and only publish when content actually changed to avoid extra SwiftUI diffs.
+        // Publish only on diff to avoid redundant SwiftUI updates.
         let chatCount = Int(kilocw_get_chat_messages(handle, &chatScratch, chatScratch.count))
         var nextChat: [ChatMessageModel] = []
         nextChat.reserveCapacity(chatCount)
@@ -1827,7 +1816,6 @@ final class EngineViewModel: ObservableObject {
             chatMessages = nextChat
         }
 
-        // Update horizontal and vertical audio level meter metrics.
         let m = kilocw_get_audio_metrics(handle)
         rmsDb = m.rms_db
         peakDb = m.peak_db
@@ -1835,14 +1823,12 @@ final class EngineViewModel: ObservableObject {
         peakLinear = m.peak
         isClipping = m.clipping
 
-        // Update CW decoder WPM, SNR, key-down LED, and signal-lock badge telemetry.
         let t = kilocw_get_telemetry(handle)
         estimatedWpm = t.estimated_wpm
         snrDb = t.snr_db
         isRxKeyDown = t.key_down
         isSignalLocked = t.signal_locked
 
-        // Update TX transmission status, key-down LED, auto-mute badge, synced TX WPM, and FIFO queue items.
         isTxTransmitting = kilocw_tx_is_transmitting(handle)
         isTxKeyDown = kilocw_tx_is_key_down(handle)
         isSpeakerMonitorTxMuted = kilocw_is_speaker_monitor_muted_by_tx(handle)
@@ -1873,9 +1859,9 @@ final class EngineViewModel: ObservableObject {
 
     // MARK: - C Fixed-Char-Array Helpers
 
-    /// @brief Safely copies a UTF-8 Swift `String` into a fixed-size C `char[N]` tuple, zero-filling and null-terminating.
-    /// @param str Source Swift string to serialize.
-    /// @param tuple Inout C struct fixed-length char array tuple field.
+    /// @brief Copies a UTF-8 Swift `String` into a fixed-size C `char[N]` tuple, zero-filling and null-terminating.
+    /// @param str Source Swift string.
+    /// @param tuple Inout C struct fixed-length char array tuple.
     private func writeCString<T>(_ str: String, to tuple: inout T) {
         withUnsafeMutableBytes(of: &tuple) { rawBuf in
             rawBuf.initializeMemory(as: UInt8.self, repeating: 0)

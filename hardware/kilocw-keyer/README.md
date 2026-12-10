@@ -1,8 +1,8 @@
 # KiloCW Keyer Hub — Universal ESP32-S3 CW Keyer & Audio Interface (HB-1B Mk3)
 
-An ultra-compact, open-hardware **Seeed Studio XIAO ESP32-S3** composite USB-C CW keyer and isolated TRS audio hub engineered for portable QRP transceivers (such as the **YouKits HB-1B Mk3**) **and** universal plug-and-play operation across **KiloCW**, **Web CW platforms**, **iOS/Android mobile apps**, and **Winkeyer2 desktop loggers**.
+A compact, open-hardware **Seeed Studio XIAO ESP32-S3** composite USB-C CW keyer and isolated TRS audio hub built for portable QRP rigs (like the **YouKits HB-1B Mk3**) as well as **KiloCW**, **Web CW platforms**, **iOS/Android mobile apps**, and **Winkeyer2 desktop loggers**.
 
-Because the ESP32-S3 runs a native **TinyUSB composite stack (`USBCDC` + `USBHIDKeyboard` + `USBHIDVendor`)** with `<100 mA` low-power enumeration (`90 mA` USB descriptor) and persistent onboard **NVS flash preferences**, you can configure it once or cycle modes on the fly using the physical **Mode Button (`GPIO7`)** and plug it straight into a Mac, Linux PC, Windows PC, iPhone/iPad, or Android phone with **zero drivers**.
+The ESP32-S3 runs a native **TinyUSB composite stack (`USBCDC` + `USBHIDKeyboard` + `USBHIDVendor`)** with a `90 mA` USB power descriptor (`<100 mA`) and onboard **NVS flash storage**. Set your preferred mode once—or cycle modes on the fly with the **Mode Button (`GPIO7`)**—and plug it straight into macOS, Linux, Windows, iOS/iPadOS, or Android with no drivers required.
 
 ---
 

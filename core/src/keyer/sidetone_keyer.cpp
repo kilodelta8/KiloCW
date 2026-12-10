@@ -71,17 +71,15 @@ void SidetoneKeyer::render(float* out, size_t count, int sample_rate) {
     if (out == nullptr || count == 0) {
         return;
     }
-    // Load lock-free control flags set by UI/TX threads.
     const bool is_open = open_.load(std::memory_order_relaxed);
     const bool down = is_open && key_down_.load(std::memory_order_relaxed);
 
-    // Fast path: when key is up and envelope has already decayed to zero, fill silence without trig calls.
+    // Fast path: skip trig calls when key is up and envelope has finished decaying.
     if (!down && ramp_pos_ <= 0.0f) {
         std::fill(out, out + count, 0.0f);
         return;
     }
 
-    // Snapshot atomic oscillator parameters once per render block for sample-accurate continuity.
     const double sr = static_cast<double>(std::max(sample_rate, 8000));
     const double freq = static_cast<double>(freq_hz_.load(std::memory_order_relaxed));
     const float vol = volume_.load(std::memory_order_relaxed);
@@ -90,25 +88,21 @@ void SidetoneKeyer::render(float* out, size_t count, int sample_rate) {
     const double phase_inc = kTwoPi * freq / sr;
 
     for (size_t i = 0; i < count; ++i) {
-        // Slew linear ramp parameter ramp_pos_ in [0, 1] toward key-down (1) or key-up (0).
         if (down) {
             ramp_pos_ = std::min(1.0f, ramp_pos_ + ramp_step);
         } else {
             ramp_pos_ = std::max(0.0f, ramp_pos_ - ramp_step);
         }
 
-        // Output exact zero once the falling ramp reaches 0.0f.
         if (ramp_pos_ <= 0.0f) {
             out[i] = 0.0f;
             continue;
         }
 
-        // Raised-cosine envelope: 0.5 * (1 - cos(pi * ramp_pos_)) has zero-derivative endpoints,
-        // eliminating wideband key-click harmonics on both leading and trailing edges.
+        // Raised-cosine envelope has zero-derivative endpoints, preventing wideband key-clicks.
         const float env = 0.5f * (1.0f - static_cast<float>(std::cos(kPi * static_cast<double>(ramp_pos_))));
         out[i] = vol * env * static_cast<float>(std::sin(phase_));
 
-        // Advance oscillator phase and wrap modulo 2*pi to avoid long-term double precision drift.
         phase_ += phase_inc;
         if (phase_ >= kTwoPi) {
             phase_ -= kTwoPi;

@@ -40,7 +40,6 @@ std::string normalize_prosign_token(const std::string& raw) {
 /// @brief Formats the current UTC wall-clock time as `"HH:MMZ"` for chat bubble timestamps.
 /// @return UTC timestamp string in 24-hour Zulu format (e.g. `"21:05Z"`).
 std::string ChatTranscript::current_utc_hhmmz() {
-    // Fetch current system epoch time and convert using thread-safe UTC breakdown.
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
@@ -156,7 +155,6 @@ void ChatTranscript::append_rx(const std::string& text,
 
 /// @brief Marks the beginning of a new operator transmission so the next TX character opens a fresh bubble.
 void ChatTranscript::begin_tx_turn() {
-    // Protect flag mutation shared with the keyer worker thread calling append_tx_char().
     std::lock_guard<std::mutex> lock(mu_);
     force_new_tx_bubble_ = true;
 }
@@ -168,23 +166,19 @@ void ChatTranscript::begin_tx_turn() {
 void ChatTranscript::append_tx_char(char ch,
                                     const std::string& freq_mhz,
                                     const std::string& band) {
-    // Filter non-printable control delimiters that should not appear inside chat bubbles.
     if (ch == '\0' || ch == '\r' || ch == '\n') {
         return;
     }
 
-    // Lock transcript state shared across keyer worker, RX decoder, and UI snapshot readers.
     std::lock_guard<std::mutex> lock(mu_);
     const bool start_new = messages_.empty() ||
                            (messages_.back().direction != ChatDirection::Tx) ||
                            force_new_tx_bubble_;
 
     if (start_new) {
-        // Do not start a new TX bubble on a leading word space.
         if (ch == ' ') {
             return;
         }
-        // Open a new TX bubble and clear the one-shot turn-split flag.
         ChatMessage msg{};
         msg.id = next_id_++;
         msg.direction = ChatDirection::Tx;
@@ -195,7 +189,7 @@ void ChatTranscript::append_tx_char(char ch,
         messages_.push_back(std::move(msg));
         force_new_tx_bubble_ = false;
         rx_turn_closed_ = false;
-        // Evict oldest message if session limit is exceeded, shifting QSO boundary index to match.
+        // Shift qso_start_index_ when evicting oldest message so the active QSO window stays aligned.
         if (messages_.size() > kMaxSessionMessages) {
             messages_.erase(messages_.begin());
             if (qso_start_index_ > 0) {
@@ -203,14 +197,12 @@ void ChatTranscript::append_tx_char(char ch,
             }
         }
     } else {
-        // Append character directly to the active TX bubble.
         messages_.back().text.push_back(ch);
     }
 }
 
 /// @brief Advances the active QSO boundary to the current end of the transcript.
 void ChatTranscript::mark_qso_boundary() {
-    // Subsequent format_active_qso_notes() calls will only export messages appended after this point.
     std::lock_guard<std::mutex> lock(mu_);
     qso_start_index_ = messages_.size();
 }
@@ -225,15 +217,12 @@ std::string ChatTranscript::format_active_qso_notes() const {
 
     std::ostringstream oss;
     bool first = true;
-    // Iterate only over bubbles belonging to the currently active QSO window.
     for (size_t i = qso_start_index_; i < messages_.size(); ++i) {
         const auto& m = messages_[i];
-        // Trim trailing spaces and tabs for tidy ADIF <NOTES> output.
         size_t end = m.text.size();
         while (end > 0 && (m.text[end - 1] == ' ' || m.text[end - 1] == '\t')) {
             --end;
         }
-        // Skip bubbles that contain only whitespace.
         if (end == 0) {
             continue;
         }
@@ -241,7 +230,6 @@ std::string ChatTranscript::format_active_qso_notes() const {
             oss << '\n';
         }
         first = false;
-        // Emit timestamped directional line for each bubble.
         oss << '[' << m.utc_time << ' ' << (m.direction == ChatDirection::Rx ? "RX" : "TX") << "] "
             << m.text.substr(0, end);
     }

@@ -6,123 +6,91 @@
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
 
-# GitHub Actions workflow display name in the repository Actions tab
 name: Build & Publish KiloCW Release
 
-# Workflow triggers:
-# - Automatic execution whenever a semantic version tag matching 'v*' is pushed
-# - Manual execution from the GitHub Actions UI via workflow_dispatch
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
 
-# Grant write permission on repository contents so the publish-release job
-# can create GitHub Releases and attach compiled release artifacts
+# Required by publish-release to create GitHub Releases and attach build artifacts.
 permissions:
   contents: write
 
 jobs:
-  # ===========================================================================
-  # Job 1: macOS Native Release Build (C++20 core + SwiftUI/Metal .app bundle)
-  # ===========================================================================
   build-macos:
     name: Build macOS (Apple Silicon & Intel)
     runs-on: macos-latest
     steps:
-      # Fetch the tagged commit source tree onto the macOS runner
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Compile libkilocw_core and the native SwiftUI + Metal KiloCW.app bundle.
-      # First attempts the repository's macOS installer script; if no .app bundle
-      # is produced in standard Applications paths, falls back to a direct
-      # CMake Release build using all available CPU cores.
+      # Try the repo installer first; fall back to a plain CMake build if no .app bundle is produced.
       - name: Build KiloCW for macOS
         run: |
           chmod +x scripts/install-macos.sh
           mkdir -p "$HOME/Applications"
-          # Run the repo's macOS build/install script (or CMake + Swift build)
           ./scripts/install-macos.sh || true
-          # Verify whether KiloCW.app was created; otherwise perform a fallback CMake build
           if [ ! -d "$HOME/Applications/KiloCW.app" ] && [ ! -d "/Applications/KiloCW.app" ]; then
             mkdir -p build && cd build
             cmake .. -DCMAKE_BUILD_TYPE=Release
             cmake --build . --config Release -j$(sysctl -n hw.ncpu)
           fi
 
-      # Package the macOS distribution archive into dist/KiloCW-<tag>-macOS.zip.
-      # Prefers preserving macOS resource forks and bundle metadata via `ditto`
-      # when KiloCW.app exists; otherwise archives raw binaries, libraries, and docs.
       - name: Package macOS Release Archive
         run: |
           mkdir -p dist
-          # Locate the built KiloCW.app bundle across the workspace or Applications directories
           APP_PATH=$(find . "$HOME/Applications" "/Applications" -maxdepth 4 -name "KiloCW.app" -print -quit 2>/dev/null || true)
           if [ -n "$APP_PATH" ]; then
-            # Create a macOS-friendly ZIP preserving bundle structure and extended attributes
+            # Use ditto so macOS resource forks and bundle metadata survive unzip.
             ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist/KiloCW-${{ github.ref_name }}-macOS.zip"
           else
-            # Fallback: package compiled binary, core library, and install script
             find build -maxdepth 3 -type f \( -perm +111 -o -name "*.a" -o -name "*.dylib" \) -exec cp {} dist/ \; 2>/dev/null || true
             cp scripts/install-macos.sh LICENSE README.md dist/
             cd dist && zip -r "KiloCW-${{ github.ref_name }}-macOS.zip" ./*
           fi
 
-      # Persist the macOS ZIP archive for the downstream publish-release job
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: macos-release
           path: dist/KiloCW-${{ github.ref_name }}-macOS.zip
 
-  # ===========================================================================
-  # Job 2: Ubuntu Linux x86_64 Release Build (tarball + native .deb package)
-  # ===========================================================================
   build-linux:
     name: Build Ubuntu Linux (x86_64)
     runs-on: ubuntu-latest
     steps:
-      # Fetch the tagged commit source tree onto the Ubuntu runner
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Install C++20 toolchain, CMake/Ninja, ALSA/PulseAudio headers, GTK4 dev
-      # libraries, and dpkg-dev for Debian package assembly
       - name: Install Linux Build & Audio Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config libasound2-dev libpulse-dev libgtk-4-dev libepoxy-dev libx11-dev dpkg-dev
 
-      # Configure and compile KiloCW in Release mode using all available logical cores
       - name: Build KiloCW for Linux
         run: |
           mkdir -p build && cd build
           cmake .. -DCMAKE_BUILD_TYPE=Release
           cmake --build . --config Release -j$(nproc)
 
-      # Assemble both a portable .tar.gz archive and a Debian/Ubuntu .deb package
       - name: Package Linux Tarball & .deb
         run: |
-          # Derive raw tag name and Debian-compatible version string (strip leading 'v')
+          # Debian version strings cannot start with 'v'.
           VERSION="${{ github.ref_name }}"
           CLEAN_VER="${VERSION#v}"
           PKG_DIR="dist/KiloCW-${VERSION}-linux-x86_64"
           mkdir -p "$PKG_DIR"
-          # Collect compiled executables, static archives, and shared objects alongside docs/installer
           find build -maxdepth 3 -type f \( -executable -o -name "*.a" -o -name "*.so" \) -exec cp {} "$PKG_DIR/" \; 2>/dev/null || true
           cp scripts/install-linux.sh LICENSE README.md "$PKG_DIR/"
-          # Compress the portable Linux release tarball
           tar -czvf "dist/KiloCW-${VERSION}-linux-x86_64.tar.gz" -C dist "KiloCW-${VERSION}-linux-x86_64"
 
-          # Build native .deb package for Ubuntu / OrdnanceOS
+          # Assemble Debian/Ubuntu .deb package.
           DEB_ROOT="dist/deb_pkg"
           mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/local/bin" "$DEB_ROOT/usr/local/lib" "$DEB_ROOT/usr/share/applications"
-          # Stage native binaries into /usr/local/bin (excluding shell scripts) and libraries into /usr/local/lib
           find "$PKG_DIR" -maxdepth 1 -type f -executable ! -name "*.sh" -exec cp {} "$DEB_ROOT/usr/local/bin/" \;
           find "$PKG_DIR" -maxdepth 1 -type f \( -name "*.a" -o -name "*.so" \) -exec cp {} "$DEB_ROOT/usr/local/lib/" \;
-          # Stage multi-resolution hicolor transparent PNG & scalable SVG icons and XDG desktop entry
           for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
             if [ -f "platform/linux/assets/hicolor/$sz/apps/kilocw.png" ]; then
               mkdir -p "$DEB_ROOT/usr/share/icons/hicolor/$sz/apps"
@@ -144,7 +112,7 @@ jobs:
           Categories=HamRadio;AudioVideo;Utility;
           Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
           EOF
-          # Emit Debian package metadata (convert hyphens to '~' for Debian pre-release version sorting)
+          # Convert hyphens to '~' so dpkg sorts pre-release versions before the final release.
           cat <<EOF > "$DEB_ROOT/DEBIAN/control"
           Package: kilocw
           Version: ${CLEAN_VER//-/\~}
@@ -155,10 +123,8 @@ jobs:
           Maintainer: John Durham (KD8UFZ) <jdurham937@gmail.com>
           Description: Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
           EOF
-          # Assemble the final amd64 .deb archive
           dpkg-deb --build "$DEB_ROOT" "dist/kilocw_${CLEAN_VER//-/\~}_amd64.deb"
 
-      # Persist both the Linux tarball and .deb package for the publish-release job
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -167,18 +133,13 @@ jobs:
             dist/KiloCW-${{ github.ref_name }}-linux-x86_64.tar.gz
             dist/*.deb
 
-  # ===========================================================================
-  # Job 3: Windows 10/11 x64 Native Release Build (Win32 + Direct2D + WASAPI)
-  # ===========================================================================
   build-windows:
     name: Build Windows (x64)
     runs-on: windows-latest
     steps:
-      # Fetch the tagged commit source tree onto the Windows runner
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Configure, compile, and test libkilocw_core + native KiloCW.exe in Release mode (x64)
       - name: Build & Test KiloCW for Windows (x64)
         shell: pwsh
         run: |
@@ -189,7 +150,6 @@ jobs:
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release --output-on-failure
 
-      # Bundle portable Windows ZIP archive containing KiloCW.exe, icon, installer, license, and docs
       - name: Package Windows Release Archive
         shell: pwsh
         run: |
@@ -205,31 +165,23 @@ jobs:
           Copy-Item "README.md" "$pkgDir\README.md"
           Compress-Archive -Path "$pkgDir\*" -DestinationPath "dist\KiloCW-$version-windows-x64.zip" -Force
 
-      # Persist the Windows portable ZIP archive for the downstream publish-release job
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
           path: dist/KiloCW-${{ github.ref_name }}-windows-x64.zip
 
-  # ===========================================================================
-  # Job 4: Aggregate Cross-Platform Artifacts & Publish GitHub Pre-Release
-  # ===========================================================================
   publish-release:
     name: Publish GitHub Pre-Release
-    # Wait until macOS, Linux, and Windows builds all succeed before publishing
     needs: [build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
     steps:
-      # Download macOS and Linux artifacts into a single flattened ./artifacts directory
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      # Create (or update) the GitHub Pre-Release for the tag with autogenerated notes
-      # and attach the macOS .zip, Linux .tar.gz, and Ubuntu/Debian .deb packages
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -241,5 +193,4 @@ jobs:
             artifacts/*.tar.gz
             artifacts/*.deb
         env:
-          # Authenticate against the GitHub Releases API using the ephemeral job token
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

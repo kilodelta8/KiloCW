@@ -2,7 +2,7 @@
 // @file: platform/macos/Sources/SmartNumericFields.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-07
-// @description: AppKit-backed SwiftUI numeric helpers providing automatic CW cut-number conversion (N/n -> 9) and smart digit-by-digit RST auto-selection & auto-tabbing.
+// @description: AppKit-backed numeric helpers for CW cut numbers (N/n -> 9) and digit-by-digit RST entry.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -76,12 +76,10 @@ final class SmartRstNSTextField: NSTextField {
     }
 }
 
-/// @brief SwiftUI wrapper around `SmartRstNSTextField` delivering contest-grade RST keyboard UX:
-///        1. Tabbing or clicking into the field automatically highlights digit 0.
-///        2. Typing `1`–`9` (or `N`/`n`, automatically converted to `9`) replaces that digit and
-///           advances the selection highlight to digit 1, then digit 2.
-///        3. Immediately after the 3rd digit is entered, invokes `onAdvanceNext` to auto-tab focus
-///           (`RST Rcvd` -> `RST Sent` -> `Name / QTH / Notes`).
+/// @brief SwiftUI wrapper around `SmartRstNSTextField` for fast 3-digit RST entry:
+///        1. Focus selects digit 0.
+///        2. Typing `1`-`9` (or `N`/`n` -> `9`) replaces the active digit and advances `0 -> 1 -> 2`.
+///        3. After the 3rd digit, calls `onAdvanceNext` to tab to the next field.
 struct SmartRstField: NSViewRepresentable {
     /// @brief Two-way binding to the 3-digit RST report string (e.g., `"599"`).
     @Binding var text: String
@@ -154,7 +152,7 @@ struct SmartRstField: NSViewRepresentable {
             self.lastFocusTrigger = parent.focusTrigger
         }
 
-        /// @brief Intercepts Return/Tab commands cleanly to advance to the next QSO field.
+        /// @brief Handles Return and Tab to advance to the next QSO field.
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) ||
                commandSelector == #selector(NSResponder.insertTab(_:)) {
@@ -164,8 +162,7 @@ struct SmartRstField: NSViewRepresentable {
             return false
         }
 
-        /// @brief Processes each typed character: maps `N`/`n` -> `9`, updates the active digit slot,
-        ///        highlights the next digit (`0 -> 1 -> 2`), and auto-tabs after digit 2.
+        /// @brief Maps `N`/`n` -> `9`, updates the active digit slot, advances selection `0 -> 1 -> 2`, and tabs out after digit 2.
         func controlTextDidChange(_ obj: Notification) {
             guard !isMutating, let tf = textField else { return }
             isMutating = true
@@ -175,7 +172,6 @@ struct SmartRstField: NSViewRepresentable {
             let prevDigits = Array(parent.normalizedRst(parent.text))
             let clean = CutNumberConverter.sanitizeNumeric(raw, allowDecimal: false)
 
-            // Identify the newly typed digit (handling both single-selection replacement and full-string entry).
             var updated = prevDigits
             let idx = min(max(activeDigitIndex, 0), 2)
 
@@ -184,24 +180,24 @@ struct SmartRstField: NSViewRepresentable {
             } else if clean.count == 1, let ch = clean.first {
                 updated[idx] = ch
             } else if clean.count == 2 {
-                // User replaced a selected digit or backspaced; locate changed digit cleanly.
+                // Backspace or single-digit replacement.
                 let arr = Array(clean)
                 if idx < arr.count {
                     updated[idx] = arr[idx]
                 }
             } else if clean.count > 3 {
-                // Inserted a character while cursor wasn't replacing; pull the character right at `idx`.
+                // Cursor inserted without replacing; take the character at idx.
                 let arr = Array(clean)
                 let insertedChar = arr[min(idx, arr.count - 1)]
                 updated[idx] = insertedChar
             } else {
-                // Non-numeric / invalid keystroke: restore previous digits and keep selection on current slot.
+                // Non-numeric keystroke: restore previous digits and keep selection.
                 tf.stringValue = String(prevDigits)
                 tf.selectDigit(at: idx)
                 return
             }
 
-            // Enforce CW RST digit range ('1'..'9') on typed slot.
+            // CW RST digits must be 1..9.
             if updated[idx] == "0" {
                 updated[idx] = prevDigits[idx]
                 tf.stringValue = String(updated)
@@ -213,7 +209,7 @@ struct SmartRstField: NSViewRepresentable {
             tf.stringValue = finalStr
             parent.text = finalStr
 
-            // Advance highlight 0 -> 1 -> 2, and auto-tab immediately after the 3rd digit is entered!
+            // Advance 0 -> 1 -> 2, then tab out after the 3rd digit.
             if idx < 2 {
                 activeDigitIndex = idx + 1
                 DispatchQueue.main.async {

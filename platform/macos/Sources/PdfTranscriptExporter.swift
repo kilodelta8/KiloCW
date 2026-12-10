@@ -2,7 +2,7 @@
 // @file: platform/macos/Sources/PdfTranscriptExporter.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Native CoreGraphics/AppKit multi-page PDF exporter for ephemeral RX/TX CW chat transcripts and session metadata.
+// @description: Multi-page CoreGraphics/AppKit PDF exporter for ephemeral RX/TX CW chat transcripts.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -27,20 +27,19 @@ struct ChatMessageModel: Identifiable, Equatable {
     let text: String
 }
 
-/// @brief Native macOS PDF exporter using CoreGraphics `CGPDFContext` and AppKit `NSAttributedString`.
-///        Renders the current ephemeral session's color-coded RX/TX chat transcript with UTC
-///        timestamps, frequency/band metadata, and logged QSO markers cleanly across US Letter pages.
+/// @brief CoreGraphics/AppKit PDF exporter for the current session's RX/TX transcript.
+///        Renders color-coded chat turns, UTC timestamps, frequency/band metadata, and logged QSOs onto US Letter pages.
 enum PdfTranscriptExporter {
-    /// @brief Presents a native `NSSavePanel` and writes the color-coded session transcript PDF to the chosen URL.
-    /// @param messages Chronological RX/TX chat messages from the current RAM-only session.
-    /// @param recentQsos Logged QSOs included in the page-1 summary header strip.
-    /// @param utcDate Current UTC date string (`YYYYMMDD`) used in the header and default filename.
-    /// @param stationCallsign Operator's station callsign from Settings (may be empty).
-    /// @param gridSquare Operator's Maidenhead grid square from Settings (may be empty).
+    /// @brief Opens an `NSSavePanel` and writes the session transcript PDF to the selected URL.
+    /// @param messages Chronological RX/TX messages from the current RAM-only session.
+    /// @param recentQsos Logged QSOs summarized on page 1.
+    /// @param utcDate Current UTC date (`YYYYMMDD`) for header and default filename.
+    /// @param stationCallsign Operator station callsign (may be empty).
+    /// @param gridSquare Operator grid square (may be empty).
     /// @param freqMhz Active operating frequency in MHz.
-    /// @param band Active derived amateur band label.
-    /// @param lockHz Active CW lock/sidetone pitch in Hz.
-    /// @return User-facing status toast string on save/failure, or `nil` if the user cancelled the save panel.
+    /// @param band Active amateur band label.
+    /// @param lockHz Active CW lock pitch in Hz.
+    /// @return Status string on success/failure, or `nil` if cancelled.
     @MainActor
     static func export(
         messages: [ChatMessageModel],
@@ -53,7 +52,6 @@ enum PdfTranscriptExporter {
         band: String,
         lockHz: Float
     ) -> String? {
-        // Configure native save sheet defaulting to a date-stamped .pdf filename.
         let panel = NSSavePanel()
         panel.title = "Export CW Session Transcript (PDF)"
         let safeDate = utcDate.isEmpty ? "session" : utcDate
@@ -61,12 +59,10 @@ enum PdfTranscriptExporter {
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [.pdf]
 
-        // Abort silently if the operator cancels the dialog.
         guard panel.runModal() == .OK, let url = panel.url else {
             return nil
         }
 
-        // Render multi-page CoreGraphics PDF and map result to a concise status toast.
         let ok = renderPDF(
             to: url,
             messages: messages,
@@ -83,16 +79,16 @@ enum PdfTranscriptExporter {
     }
 
     /// @brief Paginates and draws the transcript onto US Letter (612 x 792 pt) pages via `CGContext`.
-    /// @param url Destination file URL for the generated PDF document.
-    /// @param messages Chronological RX/TX chat turns to draw.
+    /// @param url Destination file URL.
+    /// @param messages Chronological RX/TX turns.
     /// @param recentQsos Logged QSOs summarized on page 1 (up to 12 callsigns).
-    /// @param utcDate UTC date string displayed in the metadata header.
-    /// @param stationCallsign Operator callsign displayed in the page-1 header.
-    /// @param gridSquare Operator grid square displayed in the page-1 header.
+    /// @param utcDate UTC date string for the header.
+    /// @param stationCallsign Operator callsign.
+    /// @param gridSquare Operator grid square.
     /// @param freqMhz Operating frequency in MHz.
     /// @param band Derived band name.
     /// @param lockHz Locked CW pitch in Hz.
-    /// @return `true` if the PDF context was created and finalized successfully; `false` otherwise.
+    /// @return `true` if the PDF was written; `false` if context creation failed.
     private static func renderPDF(
         to url: URL,
         messages: [ChatMessageModel],
@@ -105,19 +101,16 @@ enum PdfTranscriptExporter {
         band: String,
         lockHz: Float
     ) -> Bool {
-        // Standard US Letter page geometry (612 x 792 pt).
         var mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
         guard let ctx = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
             return false
         }
 
-        // Page layout constants: 44 pt margins and reserved footer clearance.
         let margin: CGFloat = 44
         let contentWidth = mediaBox.width - margin * 2
         let pageTopY = mediaBox.height - margin
         let pageBottomY = margin + 24
 
-        // Typography & print-friendly high-contrast color palettes (emerald/teal for RX, amber/brown for TX).
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .bold),
             .foregroundColor: NSColor(calibratedRed: 0.08, green: 0.12, blue: 0.18, alpha: 1.0),
@@ -150,18 +143,17 @@ enum PdfTranscriptExporter {
         var pageNum = 0
         var cursorY: CGFloat = pageTopY
 
-        /// @brief Opens a new PDF page, configures a flipped AppKit graphics context, and draws the page header and rule.
+        /// @brief Opens a new PDF page with a flipped AppKit context and draws the header and divider.
         func beginPage() {
             pageNum += 1
             ctx.beginPDFPage(nil)
-            // Flip CoreGraphics origin from bottom-left to top-left for natural top-down NSAttributedString layout.
+            // Flip CGContext to top-left origin so NSAttributedString lays out top-down.
             ctx.saveGState()
             ctx.translateBy(x: 0, y: mediaBox.height)
             ctx.scaleBy(x: 1, y: -1)
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
             cursorY = margin
 
-            // Draw full station/session header on page 1, or compact continuation header on subsequent pages.
             if pageNum == 1 {
                 let title = NSAttributedString(string: "KiloCW — CW QSO Session Transcript", attributes: titleAttrs)
                 title.draw(at: CGPoint(x: margin, y: cursorY))
@@ -176,7 +168,6 @@ enum PdfTranscriptExporter {
                 meta.draw(at: CGPoint(x: margin, y: cursorY))
                 cursorY += 16
 
-                // Render up to 12 logged QSO callsigns in a wrapped summary strip if any exist.
                 if !recentQsos.isEmpty {
                     let calls = recentQsos.prefix(12).map { "\($0.callsign) (\($0.band.isEmpty ? $0.freqMhz : $0.band))" }.joined(separator: ", ")
                     let qsoStr = NSAttributedString(string: "Logged QSOs: \(calls)", attributes: qsoHeaderAttrs)
@@ -190,7 +181,6 @@ enum PdfTranscriptExporter {
                 cursorY += 16
             }
 
-            // Horizontal divider rule separating header from transcript rows.
             ctx.setStrokeColor(CGColor(red: 0.78, green: 0.82, blue: 0.86, alpha: 1.0))
             ctx.setLineWidth(0.75)
             ctx.move(to: CGPoint(x: margin, y: cursorY))
@@ -199,7 +189,7 @@ enum PdfTranscriptExporter {
             cursorY += 12
         }
 
-        /// @brief Stamps the version/page footer, tears down the flipped AppKit context, and closes the current PDF page.
+        /// @brief Draws the page footer, clears the flipped AppKit context, and closes the PDF page.
         func endPage() {
             let footer = NSAttributedString(
                 string: "Generated by KiloCW v0.0.4-alpha (GPL-3.0-or-later)  •  Page \(pageNum)",
@@ -214,36 +204,30 @@ enum PdfTranscriptExporter {
         beginPage()
 
         if messages.isEmpty {
-            // Render placeholder notice when exporting an empty session.
             let empty = NSAttributedString(string: "(No RX/TX chat messages recorded in current session.)", attributes: metaAttrs)
             empty.draw(at: CGPoint(x: margin, y: cursorY))
         } else {
-            // Iterate through chat turns, measuring wrapped text height and inserting page breaks as needed.
             let maxY = mediaBox.height - pageBottomY
             for msg in messages {
                 let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty { continue }
 
-                // Assemble styled "[HH:MMZ RX/TX] <message>" attributed line.
                 let line = NSMutableAttributedString()
                 let tag = "[\(msg.utcTime) \(msg.isTx ? "TX" : "RX")] "
                 line.append(NSAttributedString(string: tag, attributes: msg.isTx ? txPrefixAttrs : rxPrefixAttrs))
                 line.append(NSAttributedString(string: trimmed, attributes: msg.isTx ? txBodyAttrs : rxBodyAttrs))
 
-                // Compute wrapped height inside the padded message card.
                 let bounds = line.boundingRect(
                     with: CGSize(width: contentWidth - 16, height: 10000),
                     options: [.usesLineFragmentOrigin, .usesFontLeading]
                 )
                 let boxH = ceil(bounds.height) + 10
 
-                // Start a fresh page if this turn would overflow the bottom margin.
                 if cursorY + boxH > maxY {
                     endPage()
                     beginPage()
                 }
 
-                // Draw tinted background card and 3 pt left accent bar distinguishing TX (amber) vs RX (teal).
                 let bg = msg.isTx
                     ? CGColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1.0)
                     : CGColor(red: 0.92, green: 0.98, blue: 0.97, alpha: 1.0)
@@ -256,13 +240,11 @@ enum PdfTranscriptExporter {
                 ctx.setFillColor(bar)
                 ctx.fill(CGRect(x: margin, y: cursorY, width: 3, height: boxH))
 
-                // Draw text inset from the accent bar and advance vertical cursor.
                 line.draw(in: CGRect(x: margin + 10, y: cursorY + 5, width: contentWidth - 16, height: ceil(bounds.height) + 2))
                 cursorY += boxH + 6
             }
         }
 
-        // Finalize last page and flush PDF file to disk.
         endPage()
         ctx.closePDF()
         return true

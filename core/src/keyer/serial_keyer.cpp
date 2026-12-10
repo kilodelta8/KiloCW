@@ -58,7 +58,6 @@ std::string read_with_timeout(int fd, int timeout_ms, size_t max_bytes) {
 
     int remaining_ms = timeout_ms;
     while (remaining_ms > 0 && out.size() < max_bytes) {
-        // Wait for readable data without blocking indefinitely.
         const int rc = ::poll(&pfd, 1, remaining_ms);
         if (rc <= 0) {
             break;
@@ -69,12 +68,11 @@ std::string read_with_timeout(int fd, int timeout_ms, size_t max_bytes) {
             break;
         }
         out.append(buf, static_cast<size_t>(n));
-        // Stop immediately once a complete line-delimited banner has arrived.
         if (out.find('\n') != std::string::npos) {
             break;
         }
-        // After receiving the first chunk, tighten timeout to 40 ms to gather any remaining trailing bytes.
-        remaining_ms = 40;  // short follow-up window for rest of line
+        // Short follow-up window to gather remaining bytes of the response line.
+        remaining_ms = 40;
     }
     return out;
 }
@@ -176,19 +174,16 @@ bool SerialKeyer::perform_kilocw_handshake_locked(int fd, const KeyerProfile& pr
     (void)profile;
     return false;
 #else
-    // Transmit identity probe and wait up to 250 ms for the ESP32-S3 banner line.
     const std::string probe = profile.handshake_cmd.empty() ? std::string("\x01ID?\n") : profile.handshake_cmd;
     const ssize_t w = ::write(fd, probe.data(), probe.size());
     (void)w;
     const std::string resp = read_with_timeout(fd, 250, 96);
     if (!resp.empty()) {
-        // Strip trailing CR/LF/space characters before storing firmware_banner_.
         std::string trimmed = resp;
         while (!trimmed.empty() && (trimmed.back() == '\r' || trimmed.back() == '\n' || trimmed.back() == ' ')) {
             trimmed.pop_back();
         }
         firmware_banner_ = trimmed;
-        // Accept response if expected marker is empty or appears inside the banner.
         if (profile.handshake_expect.empty() ||
             trimmed.find(profile.handshake_expect) != std::string::npos) {
             return true;
@@ -262,7 +257,6 @@ bool SerialKeyer::open_with_profile(const std::string& device_path,
         return false;
     }
 
-    // Apply baud rate, raw mode, and stop bits from profile.
     if (!configure_termios_locked(fd, profile.baud_rate, profile.stop_bits)) {
         ::close(fd);
         return false;
@@ -308,7 +302,7 @@ bool SerialKeyer::open_with_profile(const std::string& device_path,
     last_key_down_ = false;
     ptt_active_ = false;
 
-    // Ensure straight-key / PTT lines start safely key-UP so opening a port never keys the transmitter.
+    // Force straight-key / PTT lines to key-UP on open so connecting never keys the transmitter.
     if (profile.protocol == KeyerProtocol::WinKeyer) {
         const uint8_t key_up[2] = {0x11, 0x00};
         write_bytes_locked(key_up, sizeof(key_up));
@@ -327,7 +321,6 @@ bool SerialKeyer::open_with_profile(const std::string& device_path,
 /// @param device_path POSIX serial port path.
 /// @return True if opened successfully; false otherwise.
 bool SerialKeyer::open(const std::string& device_path) {
-    // Construct an ad-hoc KeyerProfile matching the previously configured KeyerBackend enum.
     KeyerProfile profile{};
     profile.id = "manual_serial";
     profile.display_name = "External USB Serial Keyer";
@@ -482,7 +475,6 @@ void SerialKeyer::set_key_down(bool down) {
 
         case KeyerProtocol::SerialDtrRts:
         default: {
-            // Dispatch according to configured DTR/RTS/ASCII backend mode.
             const KeyerBackend mode = backend_.load(std::memory_order_relaxed);
             switch (mode) {
                 case KeyerBackend::SerialDtr:
@@ -535,7 +527,6 @@ void SerialKeyer::set_wpm(float wpm) {
             write_command_locked(buf);
         } else if (backend_.load(std::memory_order_relaxed) == KeyerBackend::SerialProtocol ||
                    backend_.load(std::memory_order_relaxed) == KeyerBackend::SerialCombined) {
-            // Legacy ASCII serial protocol speed command.
             char buf[32];
             std::snprintf(buf, sizeof(buf), "W%d\n", rounded);
             write_command_locked(buf);

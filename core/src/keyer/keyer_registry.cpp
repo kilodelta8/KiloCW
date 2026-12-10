@@ -19,7 +19,6 @@ namespace {
 /// @param s Input string taken by value for in-place lowercasing.
 /// @return Lowercase copy of @p s.
 std::string to_lower(std::string s) {
-    // Cast to unsigned char before std::tolower to avoid signed-char undefined behavior.
     for (char& c : s) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
@@ -140,7 +139,6 @@ KeyerProfileRegistry::KeyerProfileRegistry() {
 /// @param id Profile ID (e.g. `"kilocw_native"`, `"digirig_dtr_rts"`).
 /// @return Matching KeyerProfile copy, or `std::nullopt` if not found.
 std::optional<KeyerProfile> KeyerProfileRegistry::find_by_id(const std::string& id) const {
-    // Linear scan over the small profile list (< 10 entries).
     for (const auto& p : profiles_) {
         if (p.id == id) {
             return p;
@@ -187,18 +185,15 @@ std::optional<KeyerProfile> KeyerProfileRegistry::match_usb_device(
         }
     }
 
-    // Device does not match any known CW keyer profile.
     return std::nullopt;
 }
 
 /// @brief Registers a new keyer profile or replaces an existing profile with the same `id`.
 /// @param profile Profile definition to add or update (ignored if `profile.id` is empty).
 void KeyerProfileRegistry::register_profile(KeyerProfile profile) {
-    // Reject profiles lacking an identifier key.
     if (profile.id.empty()) {
         return;
     }
-    // Upsert by profile ID so callers can override built-in defaults or append custom hardware.
     auto it = std::find_if(profiles_.begin(), profiles_.end(),
                            [&](const KeyerProfile& p) { return p.id == profile.id; });
     if (it != profiles_.end()) {

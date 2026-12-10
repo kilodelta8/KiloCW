@@ -683,7 +683,6 @@ bool kilocw_open_serial_keyer(KiloCWEngineHandle* handle,
     if (!handle || !handle->engine || !device_path) {
         return false;
     }
-    // Map C integer enum values onto strongly typed C++ KeyerBackend enumerators.
     kilocw::KeyerBackend b = kilocw::KeyerBackend::SerialCombined;
     switch (backend) {
         case 1: b = kilocw::KeyerBackend::SerialDtr; break;
@@ -761,7 +760,6 @@ bool kilocw_log_qso(KiloCWEngineHandle* handle, const KiloCWQsoRecord* record) {
     if (!handle || !handle->engine || !record) {
         return false;
     }
-    // Convert fixed-width C char arrays into C++ std::string fields.
     kilocw::QsoRecord rec{};
     rec.callsign = safe_str(record->callsign);
     rec.qso_date = safe_str(record->qso_date);

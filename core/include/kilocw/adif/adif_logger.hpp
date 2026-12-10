@@ -116,11 +116,11 @@ public:
 
     /// @brief Returns the current UTC calendar date formatted as `YYYYMMDD`.
     /// @return Eight-character UTC date string.
-    static std::string current_utc_date();  // YYYYMMDD
+    static std::string current_utc_date();
 
     /// @brief Returns the current UTC wall-clock time formatted as `HHMMSS`.
     /// @return Six-character UTC time string.
-    static std::string current_utc_time();  // HHMMSS
+    static std::string current_utc_time();
 
 private:
     /// @brief Atomically writes a set of QSO records to `dest_path` via a temporary file and rename.
@@ -132,8 +132,8 @@ private:
                       const std::vector<QsoRecord>& recs,
                       bool maintain_backup) const;
 
-    /// @brief Ensures `log_path_` exists on disk and contains at least a valid ADIF 3.1.4 header.
-    /// @return `true` if the file exists or was successfully initialized; `false` on I/O error.
+    /// @brief Creates `log_path_` with an ADIF 3.1.4 header if it is missing or empty.
+    /// @return `true` if the file exists or was initialized; `false` on I/O error.
     bool ensure_file_with_header() const;
 
     /// @brief Active persistent `.adi` file path on disk.

@@ -2,7 +2,7 @@
 // @file: platform/macos/Sources/SerialPortEnumerator.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: IOKit USB serial callout port enumerator and live arrival/removal hot-plug monitor for hardware CW keyers.
+// @description: IOKit USB serial port enumerator and arrival/removal hot-plug monitor for hardware CW keyers.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -49,7 +49,7 @@ enum SerialPortEnumerator {
         var found: [SerialPortInfo] = []
         var seen = Set<String>()
 
-        // Primary pass: query IOKit registry for all IOSerialBSDClient services to obtain rich USB metadata.
+        // Query IOSerialBSDClient services first to get parent USB VID/PID and product strings.
         if let matching: NSMutableDictionary = IOServiceMatching(kIOSerialBSDServiceValue) {
             matching[kIOSerialBSDTypeKey] = kIOSerialBSDAllTypes
             var iterator: io_iterator_t = 0
@@ -57,12 +57,11 @@ enum SerialPortEnumerator {
                 defer { IOObjectRelease(iterator) }
                 var service = IOIteratorNext(iterator)
                 while service != 0 {
-                    // Always release each retained io_object_t before advancing the iterator.
+                    // Release each io_object_t before advancing.
                     defer {
                         IOObjectRelease(service)
                         service = IOIteratorNext(iterator)
                     }
-                    // Extract the `/dev/cu.*` callout path and walk parent USB nodes for VID/PID/Product Name.
                     if let cfPath = IORegistryEntryCreateCFProperty(
                         service,
                         kIOCalloutDeviceKey as CFString,
@@ -90,7 +89,7 @@ enum SerialPortEnumerator {
             }
         }
 
-        // Fallback scan of /dev/cu.* to catch virtual or non-standard serial nodes not enumerated above.
+        // Fallback scan of /dev for virtual or non-standard cu.* nodes IOKit skips.
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: "/dev") {
             for entry in entries where entry.hasPrefix("cu.") {
                 let full = "/dev/\(entry)"
@@ -107,7 +106,7 @@ enum SerialPortEnumerator {
             }
         }
 
-        // Prioritize KiloCW Keyer Hub (0x1209:0x4B43 or Espressif ESP32-S3 0x303A), then USB serial adapters, then lexical order.
+        // Sort KiloCW Hub (0x1209:0x4B43) and ESP32-S3 (0x303A) first, then other USB adapters, then lexically.
         return found.sorted { a, b in
             let aKc = (a.usbVendorID == 0x1209 && a.usbProductID == 0x4B43) || a.usbVendorID == 0x303A ||
                 a.productName.localizedCaseInsensitiveContains("kilocw") ||
@@ -177,22 +176,20 @@ final class SerialHotPlugMonitor {
 
     // MARK: - Lifecycle Control
 
-    /// @brief Registers IOKit arrival and termination matching notifications for all BSD serial devices.
-    /// @param onChange Callback executed on the main queue whenever USB serial topology changes.
+    /// @brief Registers IOKit arrival and termination notifications for BSD serial devices.
+    /// @param onChange Callback run on the main queue when serial ports change.
     func start(onChange: @escaping () -> Void) {
-        // Tear down any existing notification port before re-registering.
         stop()
         self.onChange = onChange
 
         guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
         notifyPort = port
-        // Deliver IOKit C callbacks directly onto the main dispatch queue.
         IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
 
-        // Pass an unretained pointer to `self` as refcon; safe because `stop()` destroys the port in `deinit`.
+        // Unretained self is safe here because stop() destroys the notification port in deinit.
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
-        // Subscribe to serial device arrival events and drain initial matches to arm future notifications.
+        // Drain initial iterators after registration to arm future IOKit notifications.
         if let matchAdd: NSMutableDictionary = IOServiceMatching(kIOSerialBSDServiceValue) {
             matchAdd[kIOSerialBSDTypeKey] = kIOSerialBSDAllTypes
             let kr = IOServiceAddMatchingNotification(
@@ -208,7 +205,6 @@ final class SerialHotPlugMonitor {
             }
         }
 
-        // Subscribe to serial device removal events and drain initial iterator to arm future notifications.
         if let matchRem: NSMutableDictionary = IOServiceMatching(kIOSerialBSDServiceValue) {
             matchRem[kIOSerialBSDTypeKey] = kIOSerialBSDAllTypes
             let kr = IOServiceAddMatchingNotification(
@@ -244,19 +240,18 @@ final class SerialHotPlugMonitor {
 
     // MARK: - IOKit C Callback & Iterator Draining
 
-    /// @brief Static C-compatible `IOServiceMatchingCallback` invoked by IOKit when serial devices attach or detach.
-    ///        Drains the iterator to re-arm the notification, recovers the `SerialHotPlugMonitor` instance from `refcon`,
-    ///        and triggers `onChange`.
+    /// @brief C-compatible `IOServiceMatchingCallback` invoked on serial attach/detach.
+    ///        Drains the iterator to re-arm notifications and dispatches `onChange`.
     private static let callback: IOServiceMatchingCallback = { refcon, iterator in
-        // Draining the iterator is mandatory in IOKit so subsequent hot-plug events continue firing.
+        // IOKit won't fire again until the iterator is drained.
         SerialHotPlugMonitor.drainIterator(iterator)
         guard let refcon = refcon else { return }
         let monitor = Unmanaged<SerialHotPlugMonitor>.fromOpaque(refcon).takeUnretainedValue()
         monitor.onChange?()
     }
 
-    /// @brief Iterates through all pending IOKit service handles in `iterator` and releases each to re-arm notifications.
-    /// @param iterator IOKit service iterator returned by `IOServiceAddMatchingNotification`.
+    /// @brief Releases all pending handles in `iterator` to re-arm IOKit notifications.
+    /// @param iterator IOKit iterator from `IOServiceAddMatchingNotification`.
     private static func drainIterator(_ iterator: io_iterator_t) {
         var obj = IOIteratorNext(iterator)
         while obj != 0 {
@@ -265,7 +260,7 @@ final class SerialHotPlugMonitor {
         }
     }
 
-    /// @brief Ensures all IOKit notification resources are released before deallocation.
+    /// @brief Releases IOKit iterators and notification port on deallocation.
     deinit {
         stop()
     }

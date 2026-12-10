@@ -23,7 +23,6 @@ RxPipeline::RxPipeline(int sample_rate)
       fft_(kFftSize),
       goertzel_(static_cast<float>(sample_rate_), kDefaultSidetoneHz, 192),
       decoder_(4.0f) {
-    // Design anti-aliasing LPF, 3-stage lock bandpass, and Goertzel block size for initial sample_rate_.
     reconfigure_filters();
 }
 
@@ -94,24 +93,20 @@ void RxPipeline::reconfigure_filters() {
 
 /// @brief Clears all filter delay lines, FFT ring history, decoder state, and audio level meters.
 void RxPipeline::reset() {
-    // Clear decimation filter state and decimation phase counter.
     decim_lp1_.reset();
     decim_lp2_.reset();
     decim_phase_ = 0;
 
-    // Zero FFT circular buffer and hop counters.
     std::fill(fft_ring_.begin(), fft_ring_.end(), 0.0f);
     fft_write_pos_ = 0;
     fft_hop_counter_ = 0;
 
-    // Reset narrowband CW decode chain.
     bp1_.reset();
     bp2_.reset();
     bp3_.reset();
     goertzel_.reset();
     decoder_.reset();
 
-    // Reset input level metering and clip-hold timers.
     metrics_ = AudioMetrics{};
     meter_peak_hold_ = 0.0f;
     meter_rms_acc_ = 0.0f;
@@ -127,15 +122,14 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
         return;
     }
 
-    // Update audio meters at ~30 Hz and hold the clipping indicator LED for 0.5 seconds after any overload.
+    // Update meters at ~30 Hz; hold the clip indicator for 0.5 s after any overload.
     const size_t meter_window = static_cast<size_t>(std::max(sample_rate_ / 30, 256));
-    const size_t clip_hold_len = static_cast<size_t>(sample_rate_ / 2);  // hold clip LED 0.5 s
+    const size_t clip_hold_len = static_cast<size_t>(sample_rate_ / 2);
 
     for (size_t i = 0; i < count; ++i) {
         float x = samples[i];
         if (!std::isfinite(x)) {
-            // Self-healing NaN/Inf anomaly guard: sanitize sample & reset narrowband IIR filters cleanly
-            // so a single bad hardware audio frame cannot latch NaNs forever.
+            // Reset narrowband IIR state so a bad hardware audio frame cannot latch NaNs.
             bp1_.reset();
             bp2_.reset();
             bp3_.reset();
@@ -144,7 +138,6 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
         }
         const float ax = std::abs(x);
 
-        // Input metering: track instantaneous peak, accumulate sum-of-squares for RMS, and detect ADC clipping.
         if (ax > meter_peak_hold_) {
             meter_peak_hold_ = ax;
         }
@@ -156,7 +149,6 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
             --clip_hold_samples_;
         }
 
-        // Publish refreshed meter metrics once per ~33 ms window.
         if (meter_samples_ >= meter_window) {
             const float rms = std::sqrt(meter_rms_acc_ / static_cast<float>(meter_samples_));
             metrics_.rms = rms;
@@ -165,13 +157,12 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
             metrics_.peak_db = std::clamp(20.0f * std::log10(std::max(meter_peak_hold_, 1e-5f)), -96.0f, 0.0f);
             metrics_.clipping = (clip_hold_samples_ > 0);
 
-            // Apply smooth visual ballistics to peak hold and reset window accumulators.
-            meter_peak_hold_ *= 0.65f;  // smooth visual peak decay
+            meter_peak_hold_ *= 0.65f;  // visual peak decay
             meter_rms_acc_ = 0.0f;
             meter_samples_ = 0;
         }
 
-        // Waterfall path: 4th-order anti-alias LPF -> 4x decimation -> circular FFT ring buffer.
+        // Waterfall path: 4th-order anti-alias LPF -> 4x decimation -> FFT ring.
         const float lp = decim_lp2_.process(decim_lp1_.process(x));
         ++decim_phase_;
         if (decim_phase_ >= kDecimation) {
@@ -179,19 +170,17 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
             fft_ring_[fft_write_pos_] = lp;
             fft_write_pos_ = (fft_write_pos_ + 1) % kFftSize;
             ++fft_hop_counter_;
-            // Trigger an overlapping FFT waterfall row every kFftHop decimated samples.
             if (fft_hop_counter_ >= kFftHop) {
                 fft_hop_counter_ = 0;
                 emit_waterfall_row();
             }
         }
 
-        // CW Decoder path: 3-stage narrow bandpass -> Goertzel tone detector -> adaptive CW decoder.
+        // CW decoder path: 3-stage narrow bandpass -> Goertzel -> adaptive decoder.
         const float bp = bp3_.process(bp2_.process(bp1_.process(x)));
         float mag = 0.0f;
         if (goertzel_.process_sample(bp, mag)) {
-            // Supply conservative broadband RMS (max of previous window and current partial window)
-            // so CwDecoder can reject adjacent-channel bleed immediately even on sudden loud QRM.
+            // Use the max of previous and partial-window RMS so CwDecoder rejects sudden loud QRM bleed immediately.
             const float cur_rms = (meter_samples_ > 0)
                                       ? std::sqrt(meter_rms_acc_ / static_cast<float>(meter_samples_))
                                       : metrics_.rms;
@@ -203,7 +192,7 @@ void RxPipeline::process_samples(const float* samples, size_t count) {
 
 /// @brief Linearizes the decimated FFT ring, computes dBFS spectrum, interpolates onto waterfall bins, and emits the row.
 void RxPipeline::emit_waterfall_row() {
-    // Linearize circular ring into chronological order [oldest .. newest] inside fft_ordered_.
+    // Linearize circular ring into chronological order [oldest .. newest].
     const size_t first_chunk = kFftSize - fft_write_pos_;
     std::copy(fft_ring_.begin() + static_cast<std::ptrdiff_t>(fft_write_pos_),
               fft_ring_.end(),
@@ -212,15 +201,13 @@ void RxPipeline::emit_waterfall_row() {
               fft_ring_.begin() + static_cast<std::ptrdiff_t>(fft_write_pos_),
               fft_ordered_.begin() + static_cast<std::ptrdiff_t>(first_chunk));
 
-    // Execute Hann-windowed real FFT to obtain single-sided dBFS magnitudes.
     fft_.compute_magnitude_db(fft_ordered_.data(), fft_mag_db_.data());
 
-    // Map FFT bins linearly onto [kWaterfallMinHz, kWaterfallMaxHz] across kWaterfallBins output pixels.
+    // Interpolate FFT bins linearly onto [kWaterfallMinHz, kWaterfallMaxHz].
     const float decim_sr = static_cast<float>(sample_rate_) / static_cast<float>(kDecimation);
     const float bin_hz = decim_sr / static_cast<float>(kFftSize);
     const size_t max_fft_bin = fft_.num_bins() - 1;
 
-    // Linearly interpolate between adjacent FFT bins b0 and b1 for each display column.
     for (size_t i = 0; i < kWaterfallBins; ++i) {
         const float frac = static_cast<float>(i) / static_cast<float>(kWaterfallBins - 1);
         const float hz = kWaterfallMinHz + frac * (kWaterfallMaxHz - kWaterfallMinHz);
@@ -231,7 +218,6 @@ void RxPipeline::emit_waterfall_row() {
         wf_row_[i] = fft_mag_db_[b0] * (1.0f - t) + fft_mag_db_[b1] * t;
     }
 
-    // Deliver completed waterfall row to registered consumer (e.g., KiloCWEngine queue).
     if (wf_cb_) {
         wf_cb_(wf_row_.data(), kWaterfallBins);
     }

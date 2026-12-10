@@ -69,13 +69,13 @@ enum class AudioSourceType : int {
     /// @brief Unclassified or unrecognized audio input source.
     Unknown = 0,
     /// @brief Type A: Built-in 3.5 mm TRRS headset/mic jack or internal microphone.
-    BuiltInTrrs = 1,       // Type A: Built-in 3.5mm TRRS Headset/Mic Jack or Internal Mic
+    BuiltInTrrs = 1,
     /// @brief Type B: Generic class-compliant USB audio capture device.
-    UsbAudio = 2,          // Type B: Generic USB Audio Device
+    UsbAudio = 2,
     /// @brief Type C: Proprietary KiloCW USB Keyer Hub with integrated TRS audio.
-    KiloCwHardware = 3,    // Type C: Proprietary KiloCW USB Keyer Hub
+    KiloCwHardware = 3,
     /// @brief Priority 2: Supported third-party keyer or radio interface (Digirig, SignaLink, WinKeyer).
-    ThirdPartyRadio = 4,   // Priority 2: Supported 3rd-Party Keyer / Radio Interface (Digirig, Signalink, WinKeyer)
+    ThirdPartyRadio = 4,
 };
 
 /// @brief Low-level signaling mechanism used to key a transmitter or monitor sidetone.
@@ -103,13 +103,13 @@ enum class KeyerProtocol : int {
     /// @brief No hardware keyer protocol active.
     None = 0,
     /// @brief Proprietary 115200-baud ASCII/binary KiloCW protocol with paired TRS USB audio.
-    KiloCwNative = 1,   // 115200 baud ASCII/binary protocol + paired TRS USB audio
+    KiloCwNative = 1,
     /// @brief K1EL WinKeyer USB / WKUSB-AF / WKmini (1200 baud, 8N2 Host Mode).
-    WinKeyer = 2,       // K1EL WinKeyer USB / WKUSB-AF / WKmini (1200 8N2 Host Mode)
+    WinKeyer = 2,
     /// @brief Generic USB-serial DTR-key / RTS-PTT interface (e.g., Digirig or optocoupler cable).
-    SerialDtrRts = 3,   // Generic USB-Serial DTR-key / RTS-PTT (Digirig, optocoupler cable)
+    SerialDtrRts = 3,
     /// @brief Offline simulated KiloCW hardware keyer for UI and presence-gate verification.
-    SimulatedKiloCw = 4 // Offline simulated KiloCW Hardware Keyer for testing
+    SimulatedKiloCw = 4
 };
 
 /// @brief Visual color palette presets for rendering the RX waterfall display.
@@ -185,7 +185,7 @@ struct ChatMessage {
     /// @brief Indicates whether this bubble contains received (RX) or sent (TX) CW text.
     ChatDirection direction = ChatDirection::Rx;
     /// @brief UTC wall-clock timestamp formatted as `"HH:MMZ"`.
-    std::string utc_time;  // "HH:MMZ"
+    std::string utc_time;
     /// @brief Accumulated Morse text content for this conversational turn.
     std::string text;
     /// @brief Operating frequency in megahertz at the time the bubble was opened.
@@ -223,27 +223,27 @@ struct QsoRecord {
     /// @brief Contacted station callsign (`<CALL>`).
     std::string callsign;
     /// @brief UTC QSO start date in `YYYYMMDD` format (`<QSO_DATE>`).
-    std::string qso_date;    // YYYYMMDD (UTC)
+    std::string qso_date;
     /// @brief UTC QSO start time in `HHMMSS` format (`<TIME_ON>`).
-    std::string time_on;     // HHMMSS (UTC)
+    std::string time_on;
     /// @brief UTC QSO end time in `HHMMSS` format (`<TIME_OFF>`).
-    std::string time_off;    // HHMMSS (UTC)
+    std::string time_off;
     /// @brief Operating frequency string in megahertz, e.g. `"7.030"` (`<FREQ>`).
-    std::string freq_mhz;    // e.g. "7.030"
+    std::string freq_mhz;
     /// @brief Amateur band name, e.g. `"40m"` (`<BAND>`).
-    std::string band;        // e.g. "40m"
+    std::string band;
     /// @brief Operating mode string, typically `"CW"` (`<MODE>`).
-    std::string mode;        // "CW"
+    std::string mode;
     /// @brief Signal report sent to the remote station, e.g. `"599"` (`<RST_SENT>`).
-    std::string rst_sent;    // "599"
+    std::string rst_sent;
     /// @brief Signal report received from the remote station, e.g. `"599"` (`<RST_RCVD>`).
-    std::string rst_rcvd;    // "599"
+    std::string rst_rcvd;
     /// @brief Optional contest identifier (`<CONTEST_ID>`), e.g. `"POTA"`, `"CWT"`, `"FIELD-DAY"`.
-    std::string contest_id;  // Optional ADIF <CONTEST_ID> (e.g. "POTA", "CWT", "FIELD-DAY")
+    std::string contest_id;
     /// @brief Short single-line operator comment such as name or QTH (`<COMMENT>`).
-    std::string comment;     // Operator Name / QTH / quick notes (<COMMENT>)
+    std::string comment;
     /// @brief Multi-line QSO notes, typically auto-populated with the active RX/TX chat transcript (`<NOTES>`).
-    std::string notes;       // Auto-attached RX/TX chat transcript (<NOTES>)
+    std::string notes;
     /// @brief Logging station callsign (`<STATION_CALLSIGN>`).
     std::string station_callsign;
     /// @brief Logging operator name (`<OPERATOR>`).

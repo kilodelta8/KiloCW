@@ -15,15 +15,14 @@
 namespace kilocw::linux_hal {
 
 /// @struct LinuxSerialPort
-/// @brief Represents a discovered Linux character device node for a USB serial keyer.
+/// @brief Discovered Linux USB serial device node.
 struct LinuxSerialPort {
-    std::string path;  ///< Full filesystem device path (e.g. "/dev/ttyUSB0" or "/dev/ttyACM0").
-    std::string name;  ///< Base device filename within /dev (e.g. "ttyUSB0" or "ttyACM0").
+    std::string path;  ///< Full device path (e.g. "/dev/ttyUSB0", "/dev/ttyACM0").
+    std::string name;  ///< Basename under /dev (e.g. "ttyUSB0", "ttyACM0").
 };
 
-/// @brief Scans /dev for USB-serial devices (/dev/ttyUSB* and /dev/ttyACM*) matching
-///        external CW keyer controllers (ESP32-S3, RP2040, FTDI, CP210x, CH340).
-/// @return Lexicographically sorted vector of discovered LinuxSerialPort entries.
+/// @brief Scans /dev for USB serial keyer ports (/dev/ttyUSB* and /dev/ttyACM*).
+/// @return Lexicographically sorted list of discovered serial ports.
 std::vector<LinuxSerialPort> list_serial_ports();
 
 }  // namespace kilocw::linux_hal

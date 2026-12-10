@@ -31,17 +31,17 @@ struct KeyerProfile {
     /// @brief Serial port baud rate in bits per second (e.g., 115200 for KiloCW, 1200 for WinKeyer).
     int baud_rate = 115200;
     /// @brief Number of serial stop bits (`1` for 8N1, `2` for K1EL WinKeyer 1200 8N2).
-    int stop_bits = 1;                 // 1 for 8N1, 2 for K1EL WinKeyer (1200 8N2)
+    int stop_bits = 1;
     /// @brief USB Vendor ID for automatic matching (`0` acts as a wildcard / manual match).
-    uint16_t usb_vid = 0;              // 0 = wildcard / match by name or manual select
+    uint16_t usb_vid = 0;
     /// @brief USB Product ID for automatic matching (`0` acts as a wildcard).
     uint16_t usb_pid = 0;
     /// @brief Optional case-insensitive substring matched against product name or serial port path.
-    std::string port_name_hint;        // optional case-insensitive substring hint
+    std::string port_name_hint;
     /// @brief Optional ASCII probe string transmitted during handshake (e.g., `"ID?\n"`).
-    std::string handshake_cmd;         // optional ASCII probe (e.g., "ID?\n")
+    std::string handshake_cmd;
     /// @brief Expected prefix in the firmware handshake response (e.g., `"KILOCW"`).
-    std::string handshake_expect;      // expected response prefix (e.g., "KILOCW")
+    std::string handshake_expect;
     /// @brief True if RS-232/USB-serial DTR controls straight-key output on this hardware.
     bool use_dtr_key = true;
     /// @brief True if RS-232/USB-serial RTS asserts transmitter PTT on this hardware.
@@ -49,7 +49,7 @@ struct KeyerProfile {
     /// @brief True if the keyer integrates a paired 3.5 mm TRS-to-USB audio codec.
     bool has_integrated_trs_audio = false;
     /// @brief Case-insensitive substring hint used to auto-pair the matching USB audio capture device.
-    std::string paired_audio_hint;     // substring hint for auto-pairing USB audio device
+    std::string paired_audio_hint;
 };
 
 /// @brief Registry of built-in and runtime-registered USB hardware keyer profiles.

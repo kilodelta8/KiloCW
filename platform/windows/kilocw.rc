@@ -11,7 +11,7 @@
 
 #define IDI_KILOCW 101
 
-// Primary application icon displayed in Windows Explorer, Alt+Tab, Start Menu, and Taskbar.
+// Lowest numeric icon ID is picked by Windows Explorer and the taskbar.
 IDI_KILOCW ICON "../../assets/KiloCW.ico"
 
 VS_VERSION_INFO VERSIONINFO

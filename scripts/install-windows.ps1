@@ -60,7 +60,7 @@ Usage: .\scripts\install-windows.ps1 [options]
     exit 0
 }
 
-# Resolve repository root; if run standalone outside a clone, offer to clone KiloCW automatically.
+# When run standalone outside a git clone, shallow-clone into %TEMP%\KiloCW-src.
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $RepoRoot = Resolve-Path (Join-Path $ScriptDir "..") -ErrorAction SilentlyContinue
 if (-not $RepoRoot -or -not (Test-Path (Join-Path $RepoRoot "CMakeLists.txt"))) {
@@ -81,7 +81,6 @@ if (-not $RepoRoot -or -not (Test-Path (Join-Path $RepoRoot "CMakeLists.txt"))) 
 $BuildDir = Join-Path $RepoRoot "build\windows-$Arch"
 $FirmwareIno = Join-Path $RepoRoot "hardware\kilocw-keyer\firmware\kilocw_keyer.ino"
 
-# Determine selected action (interactive menu when no switch was passed).
 $Action = ""
 if ($AppOnly) { $Action = "app" }
 elseif ($FlashOnly) { $Action = "flash" }
@@ -111,7 +110,7 @@ if (-not $Action) {
 }
 
 # @fn Test-BuildPrerequisites
-# @brief Verifies CMake and MSVC Build Tools / Visual Studio are available, printing winget install hints if missing.
+# @brief Checks for CMake and MSVC Build Tools / Visual Studio, printing winget install hints if missing.
 function Test-BuildPrerequisites {
     $missing = @()
 
@@ -148,7 +147,7 @@ function Test-BuildPrerequisites {
 }
 
 # @fn Install-KiloCwDesktopApp
-# @brief Configures & builds libkilocw_core + native Win32/Direct2D KiloCW.exe, runs CTest, installs to %LOCALAPPDATA%\Programs\KiloCW, and creates a Start Menu shortcut.
+# @brief Builds libkilocw_core and KiloCW.exe, runs CTest, installs to $InstallDir, and registers a Start Menu shortcut.
 function Install-KiloCwDesktopApp {
     Test-BuildPrerequisites
 
@@ -199,7 +198,6 @@ function Install-KiloCwDesktopApp {
         Copy-Item -Force $IcoSrc $IcoDst
     }
 
-    # Create Start Menu shortcut with KiloCW.ico
     $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
     $ShortcutPath = Join-Path $StartMenuDir "KiloCW.lnk"
     try {

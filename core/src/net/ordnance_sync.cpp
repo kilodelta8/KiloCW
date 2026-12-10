@@ -13,22 +13,18 @@ namespace kilocw::net {
 /// @brief Updates OrdnanceOS sync configuration and recomputes client readiness state.
 /// @param config Desired OrdnanceSyncConfig (enabled toggle, endpoint URL, callsign, team channel).
 void OrdnanceSyncClient::configure(const OrdnanceSyncConfig& config) {
-    // Guard shared config, state, and status message accessed by UI, logger, and network threads.
     std::lock_guard<std::mutex> lock(mu_);
     config_ = config;
     if (!config_.enabled) {
-        // Explicit opt-out resets state cleanly to Disabled.
         state_ = OrdnanceSyncState::Disabled;
         status_message_ = "Sync disabled";
         return;
     }
     if (config_.endpoint_url.empty()) {
-        // Reject enabled configuration lacking a target mesh node endpoint URL.
         state_ = OrdnanceSyncState::Error;
         status_message_ = "Missing OrdnanceOS Team Node endpoint URL";
         return;
     }
-    // Configuration is structurally valid; mark scaffold armed (transport implementation pending).
     state_ = OrdnanceSyncState::ReadyStub;
     status_message_ = "Scaffold armed for " + config_.endpoint_url + " (transport stub)";
 }
@@ -63,7 +59,6 @@ bool OrdnanceSyncClient::test_connection() {
         status_message_ = "Enable OrdnanceOS sync to test node handoff";
         return false;
     }
-    // Both an endpoint URL and an operator callsign are required to identify the transmitting node.
     if (config_.endpoint_url.empty() || config_.node_callsign.empty()) {
         state_ = OrdnanceSyncState::Error;
         status_message_ = "Configure both Endpoint URL and Node Callsign";
@@ -79,11 +74,9 @@ bool OrdnanceSyncClient::test_connection() {
 /// @return True if sync is enabled and the event was queued; false if disabled or callsign is empty.
 bool OrdnanceSyncClient::publish_qso(const QsoRecord& record) {
     std::lock_guard<std::mutex> lock(mu_);
-    // Ignore publish requests while sync is disabled or when record lacks a callsign.
     if (!config_.enabled || record.callsign.empty()) {
         return false;
     }
-    // Increment pending outbound counter and update diagnostic status string.
     ++queued_events_;
     state_ = OrdnanceSyncState::ReadyStub;
     status_message_ = "Queued QSO " + record.callsign + " for OrdnanceOS mesh sync (" +

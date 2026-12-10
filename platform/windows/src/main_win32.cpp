@@ -8,7 +8,7 @@
 // Copyright (c) 2026 John Durham (KD8UFZ)
 
 #if !defined(_WIN32)
-// Non-Windows stub guard so static analyzers on macOS/Linux parse cleanly.
+// Non-Windows stub so cross-platform linters parse this translation unit.
 int main() { return 0; }
 #else
 
@@ -227,11 +227,9 @@ public:
         engine_.set_lock_frequency(lock_hz_);
         engine_.set_sidetone_frequency(lock_hz_);
 
-        // Initialize Win32 common controls for trackbars and list views.
         INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES };
         ::InitCommonControlsEx(&icc);
 
-        // Register main window class with embedded KiloCW.ico.
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
         wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -246,7 +244,6 @@ public:
             return false;
         }
 
-        // Create top-level dark-themed 3-pane desktop window (1280x760 default).
         hwnd_ = ::CreateWindowExW(
             0,
             wc.lpszClassName,
@@ -258,7 +255,7 @@ public:
             return false;
         }
 
-        // Enable native Windows 10/11 dark title bar via DWM attribute 20.
+        // DWMWA_USE_IMMERSIVE_DARK_MODE (20) enables the dark title bar on Windows 10 20H1+ / 11.
         BOOL dark_mode = TRUE;
         ::DwmSetWindowAttribute(hwnd_, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark_mode, sizeof(dark_mode));
 
@@ -276,7 +273,6 @@ public:
         init_graphics_factories();
         layout_controls();
 
-        // Populate audio & COM devices, start hot-plug monitor, and auto-start 5-tier priority audio.
         refresh_audio_devices(true);
         refresh_com_ports(true);
         refresh_qso_list();
@@ -287,7 +283,7 @@ public:
             }
         });
 
-        // Start 60 Hz UI/waterfall render timer and 500 ms self-healing watchdog timer.
+        // 60 Hz UI/waterfall poll timer and 500 ms audio stall watchdog.
         ::SetTimer(hwnd_, kTimerPollId, 16, nullptr);
         ::SetTimer(hwnd_, kTimerWatchdogId, 500, nullptr);
 
@@ -418,7 +414,7 @@ private:
         btn_clear_chat_ = make_ctrl(L"BUTTON", L"Clear Chat", BS_PUSHBUTTON, kIdBtnClearChat, ui_font_);
         btn_print_pdf_ = make_ctrl(L"BUTTON", L"Export PDF / Print", BS_PUSHBUTTON, kIdBtnPrintPdf, ui_font_);
 
-        // Permanent bottom TX bar (always visible; grayed out/disabled until a USB keyer or simulator connects)
+        // Bottom TX bar stays visible but disabled until a USB or simulated keyer connects.
         edit_tx_ = make_ctrl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, kIdEditTxInput, mono_font_);
         orig_tx_edit_proc_ = reinterpret_cast<WNDPROC>(
             ::SetWindowLongPtrW(edit_tx_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KiloCwWin32App::tx_edit_subclass_proc)));
@@ -454,9 +450,9 @@ private:
         list_qsos_ = make_ctrl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, kIdListQsos, mono_font_);
     }
 
-    /// @brief Initializes Direct3D11 hardware device check, Direct2D factory, and DirectWrite text formats.
+    /// @brief Initializes Direct3D11, Direct2D factory, and DirectWrite text formats.
     void init_graphics_factories() {
-        // Probe Direct3D 11 GPU hardware acceleration (falls back cleanly to WARP if headless).
+        // Try hardware D3D11 first; fall back to WARP software rasterizer on headless/VM hosts.
         const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
         HRESULT hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
                                          D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
@@ -480,7 +476,7 @@ private:
         }
     }
 
-    /// @brief Ensures the HWND Direct2D render target and scrolling waterfall bitmap are ready for painting.
+    /// @brief Lazily creates the HWND Direct2D render target and scrolling waterfall bitmap.
     bool ensure_render_target() {
         if (render_target_) {
             return true;
@@ -519,7 +515,7 @@ private:
         const int w = std::max<int>(640, rc.right - rc.left);
         const int h = std::max<int>(480, rc.bottom - rc.top);
 
-        // Top bar layout (y = 9, fixed-shape 46x26 SNAP button, NO duplicate horizontal level meter)
+        // Top bar (fixed 46x26 SNAP button; level meter sits beside the waterfall).
         int x = 10;
         ::MoveWindow(combo_audio_, x, 9, 220, 260, TRUE); x += 226;
         ::MoveWindow(btn_audio_, x, 9, 78, 26, TRUE); x += 84;
@@ -533,15 +529,13 @@ private:
         ::MoveWindow(btn_sim_keyer_, x, 9, 76, 26, TRUE);
         ::MoveWindow(btn_qsl_toggle_, std::max(x + 82, w - 94), 9, 84, 26, TRUE);
 
-        // Compute left workspace width depending on collapsible QSL pane visibility.
         const int qsl_w = qsl_visible_ ? kQslPaneWidth : 0;
         const int left_w = std::max(360, w - qsl_w - 16);
 
-        // Waterfall + single vertical incoming audio level strip docked immediately to the RIGHT of the waterfall
+        // Waterfall and vertical audio level strip to its right.
         wf_rect_ = { 8, kTopBarHeight + 6, left_w - kLevelStripWidth - 6, kTopBarHeight + 6 + kWfHeight };
         level_rect_ = { wf_rect_.right + 6, kTopBarHeight + 6, left_w, kTopBarHeight + 6 + kWfHeight };
 
-        // Chat toolbar & chat canvas rects
         const int chat_tb_y = wf_rect_.bottom + 6;
         ::MoveWindow(btn_clear_chat_, 8, chat_tb_y, 88, 24, TRUE);
         ::MoveWindow(btn_print_pdf_, 102, chat_tb_y, 136, 24, TRUE);
@@ -550,7 +544,7 @@ private:
         const int chat_bottom = std::max(chat_top + 80, h - kStatusBarHeight - kTxBarHeight - 8);
         chat_rect_ = { 8, chat_top, left_w, chat_bottom };
 
-        // Permanent rectangular TX bar docked cleanly at the bottom of the chat pane
+        // Bottom TX bar.
         const int ty = chat_bottom + 4;
         const int edit_w = std::max(140, left_w - 246);
         ::MoveWindow(edit_tx_, 8, ty, edit_w, 28, TRUE);
@@ -558,7 +552,7 @@ private:
         ::MoveWindow(btn_tx_send_, 76 + edit_w, ty, 64, 28, TRUE);
         ::MoveWindow(btn_tx_abort_, 144 + edit_w, ty, 102, 28, TRUE);
 
-        // Right-hand QSL / ADIF 3.1.4 logger pane
+        // Collapsible QSL / ADIF logger pane.
         const int qx = left_w + 10;
         const int qw = kQslPaneWidth - 14;
         const int sw = qsl_visible_ ? SW_SHOW : SW_HIDE;
@@ -578,7 +572,6 @@ private:
             ::MoveWindow(edit_notes_, qx, qy, qw, 24, TRUE); qy += 30;
             ::MoveWindow(btn_log_qso_, qx, qy, qw, 28, TRUE); qy += 34;
 
-            // Export controls (All / Contest / Date Range)
             const int bw = (qw - 8) / 3;
             ::MoveWindow(btn_export_all_, qx, qy, bw, 24, TRUE);
             ::MoveWindow(btn_export_contest_, qx + bw + 4, qy, bw, 24, TRUE);
@@ -608,7 +601,7 @@ private:
             selected_audio_idx_ = best;
             ::SendMessageW(combo_audio_, CB_SETCURSEL, static_cast<WPARAM>(best), 0);
             const auto& dev = audio_devices_[static_cast<size_t>(best)];
-            // Default Speaker Monitor OFF for internal mic (prevents acoustic feedback), ON for 3.5mm/USB.
+            // Default speaker monitor off for internal mics to avoid acoustic feedback.
             set_speaker_monitor(!dev.is_internal_mic);
             if (auto_start) {
                 start_selected_audio();
@@ -898,7 +891,7 @@ private:
             }
         }
 
-        // Poll echoed live TX characters and `\x03<char>` hand-keyed paddle characters from a connected KiloCW Keyer Hub.
+        // Drain \x03<char> hand-keyed paddle echo from a connected KiloCW Keyer Hub.
         if (serial_keyer_.is_open()) {
             const std::string paddle_echo = serial_keyer_.poll_paddle_echo();
             if (!paddle_echo.empty()) {
@@ -969,7 +962,6 @@ private:
         const float lock_x = wf_dst.left + ((lock_hz_ - kilocw::kWaterfallMinHz) / span) * (wf_dst.right - wf_dst.left);
         render_target_->DrawLine(D2D1::Point2F(lock_x, wf_dst.top), D2D1::Point2F(lock_x, wf_dst.bottom), br_amber, 2.0f);
 
-        // Draw frequency axis markers (200..1200 Hz) and live decoder telemetry overlay
         const auto tel = engine_.telemetry();
         if (dwrite_fmt_) {
             for (int hz = 200; hz <= 1200; hz += 200) {

@@ -50,7 +50,6 @@ public:
     /// @brief Returns the duration of one Goertzel detection frame in milliseconds.
     /// @return Frame duration computed as `1000 * block_size_ / sample_rate_`, or `4.0f` if sample rate is non-positive.
     float frame_duration_ms() const noexcept {
-        // Compute frame length in milliseconds, falling back to 4.0 ms if sample rate is invalid.
         return (sample_rate_ > 0.0f) ? (1000.0f * static_cast<float>(block_size_) / sample_rate_) : 4.0f;
     }
 

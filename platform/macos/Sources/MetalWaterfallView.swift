@@ -2,7 +2,7 @@
 // @file: platform/macos/Sources/MetalWaterfallView.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Hardware-accelerated 60 fps Metal spectrogram waterfall view, interactive MTKView pointer/scroll controller, frequency ruler, and docked vertical audio meter strip.
+// @description: 60 fps Metal spectrogram waterfall view, pointer/scroll tuning handler, frequency ruler, and vertical audio meter.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -11,49 +11,48 @@ import Metal
 import MetalKit
 import SwiftUI
 
-/// @brief Byte-exact Swift mirror of the `WaterfallUniforms` struct in `Waterfall.metal` (fragment buffer 0).
+/// @brief Swift mirror of `WaterfallUniforms` in `Waterfall.metal` (fragment buffer 0).
 private struct WaterfallUniforms {
     /// @brief Normalized V-coordinate of the newest ring-buffer row in `[0, 1)`.
     var headRowNorm: Float
-    /// @brief Normalized U-coordinate of the active locked CW frequency in `[0, 1]`.
+    /// @brief Normalized U-coordinate of the locked CW frequency in `[0, 1]`.
     var lockNorm: Float
-    /// @brief Half-width of the narrowband CW decoder passband in normalized UV units.
+    /// @brief Half-width of the decoder passband in UV units.
     var passbandHalf: Float
-    /// @brief Normalized U-coordinate of the hovered cursor frequency in `[0, 1]`, or `< 0` when inactive.
+    /// @brief Normalized U-coordinate of the cursor frequency in `[0, 1]`, or `< 0` when inactive.
     var hoverNorm: Float
-    /// @brief Lower noise-floor clamp in dBFS (e.g., `-90.0`).
+    /// @brief Noise-floor clamp in dBFS (e.g. `-90.0`).
     var minDb: Float
-    /// @brief Upper full-scale clamp in dBFS (e.g., `-12.0`).
+    /// @brief Full-scale clamp in dBFS (e.g. `-12.0`).
     var maxDb: Float
-    /// @brief `1.0` when the CW decoder detects key-down carrier energy, else `0.0`.
+    /// @brief `1.0` when the decoder sees key-down carrier energy, else `0.0`.
     var keyDown: Float
-    /// @brief Active colormap selector (`0=PhosphorThermal`, `1=NightCyan`, `2=MonochromeGreen`, `3=AmberClassic`).
+    /// @brief Colormap index (`0=PhosphorThermal`, `1=NightCyan`, `2=MonochromeGreen`, `3=AmberClassic`).
     var colorMap: Float
 }
 
-/// @brief Interactive Metal `MTKView` subclass supporting click-to-lock, drag-to-tune,
-///        scroll-wheel fine tuning (+/- 5 Hz), and live hover frequency tracking across 200–1,200 Hz.
+/// @brief `MTKView` subclass handling click-to-lock, drag-to-tune, +/- 5 Hz scroll tuning, and hover tracking.
 final class InteractiveWaterfallMTKView: MTKView {
     // MARK: - Interaction Callbacks & Tracking State
 
-    /// @brief Invoked with the exact frequency (Hz) on mouse-down or drag across the waterfall.
+    /// @brief Called with the frequency (Hz) on mouse-down or drag.
     var onSelectFrequency: ((Float) -> Void)?
-    /// @brief Invoked with a +/- 5 Hz delta on discrete mouse-wheel clicks or trackpad scroll gestures.
+    /// @brief Called with +/- 5 Hz on scroll-wheel ticks or trackpad swipes.
     var onNudgeFrequency: ((Float) -> Void)?
-    /// @brief Invoked with hovered cursor frequency (Hz), or `nil` when the pointer leaves the canvas.
+    /// @brief Called with cursor frequency (Hz), or `nil` when the pointer exits.
     var onHoverFrequency: ((Float?) -> Void)?
 
-    /// @brief Active AppKit tracking area delivering mouseMoved/Entered/Exited events.
+    /// @brief AppKit tracking area for hover events.
     private var trackingArea: NSTrackingArea?
-    /// @brief Accumulator smoothing high-resolution trackpad scrolling into deterministic 5 Hz steps.
+    /// @brief Accumulates high-resolution trackpad scroll deltas into 5 Hz steps.
     private var scrollAccum: CGFloat = 0
 
     // MARK: - AppKit Responder & Pointer Overrides
 
-    /// @brief Allows the waterfall canvas to become first responder for direct keyboard/pointer events.
+    /// @brief Accepts first responder for direct pointer and key events.
     override var acceptsFirstResponder: Bool { true }
 
-    /// @brief Rebuilds the `NSTrackingArea` whenever the view resizes so hover frequency tracking stays aligned.
+    /// @brief Rebuilds the tracking area on resize so hover coordinates stay aligned.
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = trackingArea {
@@ -105,15 +104,15 @@ final class InteractiveWaterfallMTKView: MTKView {
         onHoverFrequency?(nil)
     }
 
-    /// @brief Translates mouse-wheel ticks or precise trackpad swipes into +/- 5 Hz fine-tuning nudges.
-    /// @param event Scroll-wheel event delivered by AppKit.
+    /// @brief Converts mouse-wheel ticks or trackpad swipes into +/- 5 Hz nudges.
+    /// @param event Scroll-wheel event from AppKit.
     override func scrollWheel(with event: NSEvent) {
-        // Use whichever scroll axis has the larger magnitude so horizontal and vertical gestures both work naturally.
+        // Pick whichever axis moved more so both horizontal and vertical gestures tune.
         let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             ? event.scrollingDeltaX
             : event.scrollingDeltaY
         if event.hasPreciseScrollingDeltas {
-            // Threshold precise trackpad deltas so one finger notch maps cleanly to a single 5 Hz step.
+            // Accumulate trackpad deltas into discrete 5 Hz steps.
             scrollAccum += delta
             if abs(scrollAccum) >= 12.0 {
                 let steps = (scrollAccum > 0) ? 1.0 : -1.0
@@ -176,7 +175,7 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
         mtkView.isPaused = false
         mtkView.enableSetNeedsDisplay = false
 
-        // Load Waterfall.metal from app bundle (or compile source directly — zero Xcode-GUI dependency).
+        // Prefer bundled Waterfall.metal source so CLI builds work without precompiling a .metallib in Xcode.
         let library: MTLLibrary
         do {
             if let url = Bundle.main.url(forResource: "Waterfall", withExtension: "metal"),
@@ -192,7 +191,6 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
             return nil
         }
 
-        // Resolve vertex and fragment entry points and construct the render pipeline state.
         guard let vertFn = library.makeFunction(name: "waterfall_vertex"),
               let fragFn = library.makeFunction(name: "waterfall_fragment") else {
             return nil
@@ -210,7 +208,7 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
             return nil
         }
 
-        // Create single-channel 32-bit float texture storing raw dBFS bins for zero-loss dynamic range on GPU.
+        // Single-channel R32Float keeps raw dBFS values unquantized on the GPU.
         let texDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .r32Float,
             width: WaterfallBuffer.bins,
@@ -223,7 +221,7 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
         }
         self.texture = tex
 
-        // Initialize entire texture with quiet noise floor (-96 dBFS) so startup canvas is clean.
+        // Pre-fill with -96 dBFS so the initial canvas starts dark.
         let initPixels = [Float](repeating: -96.0, count: WaterfallBuffer.bins * WaterfallBuffer.rows)
         initPixels.withUnsafeBytes { ptr in
             tex.replace(
@@ -244,10 +242,9 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
     /// @param size New drawable pixel dimensions.
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
-    /// @brief Drains newly produced FFT rows into the circular GPU texture and dispatches a full-screen 4-vertex draw call.
-    /// @param view Target `MTKView` providing the current render pass descriptor and drawable.
+    /// @brief Uploads pending FFT rows into the circular GPU texture and draws the waterfall quad.
+    /// @param view Target `MTKView`.
     func draw(in view: MTKView) {
-        // Upload newly produced FFT rows into the GPU ring-buffer texture one horizontal scanline at a time.
         let incoming = buffer.drain()
         let bins = WaterfallBuffer.bins
         let rows = WaterfallBuffer.rows
@@ -270,7 +267,6 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        // Acquire current Metal render pass and command encoder; bail cleanly if drawable is temporarily unavailable.
         guard let passDesc = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
               let cmdBuf = commandQueue.makeCommandBuffer(),
@@ -278,7 +274,6 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
             return
         }
 
-        // Pack normalized frequency/scroll uniforms and bind texture + uniform buffer to fragment stage.
         let span = KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ
         let lockNorm = (lockFreqHz - KILOCW_WATERFALL_MIN_HZ) / span
         let hoverNorm: Float = hoverFreqHz.map { ($0 - KILOCW_WATERFALL_MIN_HZ) / span } ?? -1.0
@@ -296,7 +291,6 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(pipelineState)
         encoder.setFragmentTexture(texture, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<WaterfallUniforms>.size, index: 0)
-        // Draw 4-vertex full-screen triangle strip generated procedurally by `waterfall_vertex`.
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
 
@@ -391,26 +385,24 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
     }
 }
 
-/// @brief Complete waterfall panel combining the 200–1,200 Hz frequency ruler, locked frequency pill,
-///        interactive Metal spectrogram canvas, hover readout, and docked vertical audio level strip.
+/// @brief Waterfall panel combining the 200-1,200 Hz ruler, Metal canvas, hover readout, and vertical audio meter.
 struct WaterfallPanelView: View {
     // MARK: - Observed ViewModel & Hover State
 
-    /// @brief Shared reactive ViewModel supplying waterfall FFT rows, lock frequency, colormap, and audio metrics.
+    /// @brief Shared ViewModel supplying FFT rows, lock frequency, colormap, and audio levels.
     @ObservedObject var vm: EngineViewModel
-    /// @brief Live frequency (Hz) under the user's pointer, or `nil` when not hovering over the canvas.
+    /// @brief Frequency (Hz) under the pointer, or `nil` when not hovering.
     @State private var hoverFreqHz: Float? = nil
 
-    /// @brief Static major gridline frequency ticks rendered along the top ruler (200 Hz intervals).
+    /// @brief Major frequency tick marks along the top ruler (200 Hz steps).
     private let tickFreqs: [Int] = [200, 400, 600, 800, 1000, 1200]
 
     // MARK: - View Body
 
-    /// @brief Composes the ruler + Metal waterfall stack alongside the right-docked vertical audio level meter.
+    /// @brief Ruler + Metal canvas paired with the right-docked vertical audio meter.
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                // Section 1: Frequency ruler strip (200–1,200 Hz ticks + dynamic locked-pitch indicator pill).
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Color(red: 0.055, green: 0.075, blue: 0.11)
@@ -425,7 +417,6 @@ struct WaterfallPanelView: View {
                                 .position(x: min(max(x, 18), geo.size.width - 20), y: 10)
                         }
 
-                        // Active lock frequency indicator pill (turns green during RX key-down, amber when idle).
                         let lockNorm = CGFloat(vm.lockFreqHz - KILOCW_WATERFALL_MIN_HZ) /
                             CGFloat(KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ)
                         let lockX = min(max(lockNorm * geo.size.width, 36), geo.size.width - 36)
@@ -441,7 +432,6 @@ struct WaterfallPanelView: View {
                 }
                 .frame(height: 20)
 
-                // Section 2: Hardware-accelerated Metal waterfall canvas + non-interactive HUD hint badge.
                 ZStack(alignment: .topTrailing) {
                     MetalWaterfallCanvas(
                         buffer: vm.waterfallBuffer,
@@ -472,7 +462,6 @@ struct WaterfallPanelView: View {
                 }
             }
 
-            // Section 3: Slim Vertical Incoming Audio Level Meter Strip docked right beside the waterfall.
             VerticalWaterfallAudioMeter(
                 rmsDb: vm.rmsDb,
                 peakDb: vm.peakDb,
@@ -488,34 +477,33 @@ struct WaterfallPanelView: View {
     }
 }
 
-/// @brief Vertical 24-segment real-time RMS + Peak-Hold Audio Level Strip with top 0 dBFS clipping LED and numeric dB readout.
+/// @brief 24-segment vertical RMS + peak-hold meter with 0 dBFS clip indicator and dB readout.
 private struct VerticalWaterfallAudioMeter: View {
     // MARK: - Meter Inputs & Constants
 
-    /// @brief Current RMS input level in dBFS.
+    /// @brief RMS input level in dBFS.
     let rmsDb: Float
-    /// @brief Decaying peak-hold input level in dBFS.
+    /// @brief Decaying peak-hold level in dBFS.
     let peakDb: Float
-    /// @brief `true` when input headroom reaches 0 dBFS clipping.
+    /// @brief `true` when input hits 0 dBFS clipping.
     let clipping: Bool
 
-    /// @brief Number of discrete LED segments stacked vertically from -60 dBFS to 0 dBFS.
+    /// @brief Number of LED segments from -60 dBFS to 0 dBFS.
     private let segmentCount = 24
 
     // MARK: - Scaling & Color Mapping
 
-    /// @brief Maps `[-60 dBFS, 0 dBFS]` linearly onto `[0.0, 1.0]`.
+    /// @brief Maps `[-60, 0]` dBFS linearly to `[0.0, 1.0]`.
     /// @param db Input level in dBFS.
-    /// @return Clamped normalized scalar in `[0.0, 1.0]`.
+    /// @return Clamped scalar in `[0.0, 1.0]`.
     private func dbToNorm(_ db: Float) -> CGFloat {
-        // Map [-60 dBFS, 0 dBFS] -> [0, 1]
         let clamped = min(max(db, -60.0), 0.0)
         return CGFloat((clamped + 60.0) / 60.0)
     }
 
-    /// @brief Returns the segment LED color by height fraction (green <70%, yellow 70–90%, red >=90%).
-    /// @param idx Zero-based segment index counting upward from the bottom (-60 dBFS).
-    /// @return SwiftUI `Color` for the lit segment.
+    /// @brief LED color by height fraction (green <70%, yellow 70-90%, red >=90%).
+    /// @param idx Zero-based segment index from the bottom (-60 dBFS).
+    /// @return Segment color.
     private func segmentColor(indexFromBottom idx: Int) -> Color {
         let frac = Double(idx + 1) / Double(segmentCount)
         if frac >= 0.90 {
@@ -529,10 +517,9 @@ private struct VerticalWaterfallAudioMeter: View {
 
     // MARK: - View Body
 
-    /// @brief Renders the top `0dB` clip badge, 24-segment vertical LED stack with white/red peak marker, and bottom numeric dB label.
+    /// @brief Renders the 0 dB clip indicator, 24-segment LED stack, and numeric dB readout.
     var body: some View {
         VStack(spacing: 3) {
-            // Top 0 dBFS Clipping Indicator LED.
             Text("0dB")
                 .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                 .foregroundColor(clipping ? .white : Color(white: 0.42))
@@ -541,7 +528,6 @@ private struct VerticalWaterfallAudioMeter: View {
                 .background(clipping ? Color.red : Color.black.opacity(0.55))
                 .cornerRadius(2)
 
-            // Segmented RMS + Peak-Hold LED Column.
             GeometryReader { geo in
                 let rmsNorm = dbToNorm(rmsDb)
                 let peakNorm = dbToNorm(peakDb)
@@ -563,7 +549,6 @@ private struct VerticalWaterfallAudioMeter: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
 
-            // Bottom live dB numeric micro-readout (`-∞` below -60 dBFS).
             Text(rmsDb <= -60.0 ? "-∞" : String(format: "%.0f", rmsDb))
                 .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
                 .foregroundColor(clipping ? .red : Color(white: 0.58))

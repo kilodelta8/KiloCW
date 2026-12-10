@@ -90,7 +90,7 @@ std::string format_hr(const char* step, HRESULT hr) {
     return std::string(buf);
 }
 
-/// @brief RAII helper ensuring COM is initialized on the calling thread and balanced on exit.
+/// @brief Scoped COM initializer balancing CoInitializeEx/CoUninitialize on the calling thread.
 struct ScopedComInit {
     bool initialized = false;
     explicit ScopedComInit(DWORD flags = COINIT_MULTITHREADED) {
@@ -344,7 +344,7 @@ WasapiAudioHAL::~WasapiAudioHAL() {
     stop_output();
 }
 
-/// @brief Classifies a capture device into the strict 5-tier KiloCW priority hierarchy.
+/// @brief Classifies a capture device into the 5-tier KiloCW priority order.
 WasapiDeviceDescriptor WasapiAudioHAL::classify_endpoint(const std::string& id,
                                                          const std::string& name,
                                                          bool is_default) {
@@ -434,7 +434,6 @@ std::vector<WasapiDeviceDescriptor> WasapiAudioHAL::list_classified_input_device
         return results;
     }
 
-    // Query default capture endpoint ID for marking `is_default`.
     std::string default_id;
     IMMDevice* def_dev = nullptr;
     if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &def_dev)) && def_dev) {
@@ -464,7 +463,6 @@ std::vector<WasapiDeviceDescriptor> WasapiAudioHAL::list_classified_input_device
                 const std::string friendly = get_device_friendly_name(dev);
                 auto desc = classify_endpoint(id, friendly, (!default_id.empty() && id == default_id));
 
-                // Query device mix sample rate when possible.
                 IAudioClient* client = nullptr;
                 if (SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                             reinterpret_cast<void**>(&client))) &&
@@ -666,7 +664,7 @@ void WasapiAudioHAL::capture_thread_main(std::string device_id, InputCallback cb
     set_error("");
     signal_ready();
 
-    // Elevate capture thread priority via MMCSS Pro Audio.
+    // Request Pro Audio MMCSS scheduling to minimize capture underruns.
     DWORD task_idx = 0;
     HANDLE mmcss = ::AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
 
@@ -848,7 +846,7 @@ void WasapiAudioHAL::render_thread_main(OutputCallback cb, void* ready_event) {
         return;
     }
 
-    // Pre-fill silence before starting output stream.
+    // Pre-fill silence before Start() so WASAPI does not play uninitialized buffer contents.
     BYTE* pre_dst = nullptr;
     if (SUCCEEDED(render->GetBuffer(buffer_frames, &pre_dst)) && pre_dst) {
         std::memset(pre_dst, 0, static_cast<size_t>(buffer_frames) * mix_fmt->nBlockAlign);

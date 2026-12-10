@@ -11,6 +11,9 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-c6a961?style=for-the-badge&amp;labelColor=1a1d1b" alt="GPL-3.0-or-later" />
   </a>
+  <a href="https://kilodelta8.github.io/KiloCW/api/">
+    <img src="https://img.shields.io/badge/API%20Docs-Doxygen-6a784b?style=for-the-badge&amp;labelColor=1a1d1b" alt="Doxygen API Reference" />
+  </a>
   <a href="assets/icon.svg">
     <img src="https://img.shields.io/badge/Vector%20Emblem-icon.svg-4e5936?style=for-the-badge&amp;labelColor=1a1d1b" alt="Vector Icon SVG" />
   </a>
@@ -18,7 +21,7 @@
 
 > **Alpha Testing Notice:** KiloCW (`v0.1.7-alpha`) is in active alpha testing. Use at your own risk, report bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`, and watch for regular updates!
 
-**KiloCW** is a fast, ultra-lightweight, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and rapid ADIF 3.1.4 QSO logger built on a zero-dependency **C++20 DSP & protocol core (`libkilocw_core`)** with native front-ends for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, **Windows 10/11 (Win32 + Direct2D/Direct3D11 + WASAPI)**, and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
+**KiloCW** is a fast, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and ADIF 3.1.4 QSO logger. All DSP and protocol logic lives in a zero-dependency **C++20 core (`libkilocw_core`)** with native UIs for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, **Windows 10/11 (Win32 + Direct2D/Direct3D11 + WASAPI)**, and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
 
 ![KiloCW Main Workspace](assets/MainScreen_TestActivity001.png)
 
@@ -105,9 +108,9 @@ The interactive PowerShell installer checks for CMake and MSVC Build Tools (with
 
 ### KiloCW Keyer Hub (Universal ESP32-S3 Multi-Mode USB CW Interface)
 
-KiloCW pairs seamlessly with the open-hardware **KiloCW Keyer Hub** — a pocket-sized **Seeed Studio XIAO ESP32-S3 + PC817 optocoupler + EI14 600:600 / CM108 isolated audio hub** engineered for QRP field transceivers like the **YouKits HB-1B Mk3** (and any rig with a 3.5mm straight-key jack).
+KiloCW pairs directly with the open-hardware **KiloCW Keyer Hub** — a pocket-sized **Seeed Studio XIAO ESP32-S3 + PC817 optocoupler + EI14 600:600 / CM108 isolated audio hub** built for QRP field rigs like the **YouKits HB-1B Mk3** (and any transceiver with a 3.5mm straight-key jack).
 
-Best of all, the KiloCW Keyer Hub is **not locked to KiloCW alone**. Using a native **composite TinyUSB stack** (`USBCDC` + boot-compatible `USBHIDKeyboard` + `<100 mA` low-power mobile enumeration) and onboard **NVS flash memory**, a single click of the physical Mode Button (`GPIO7`) or KiloCW's **Settings → Keyer → Keyer Hub Hardware** switches it into a universal plug-and-play CW interface with **zero drivers**:
+The hardware is not tied to KiloCW alone. Because it runs a **composite TinyUSB stack** (`USBCDC` + boot-compatible `USBHIDKeyboard` + `<100 mA` low-power mobile enumeration) with onboard **NVS flash storage**, pressing the Mode Button (`GPIO7`) or changing profiles in **Settings → Keyer → Keyer Hub Hardware** switches it across desktop, web, and mobile CW tools with no extra drivers:
 
 - **Mode 1 — KiloCW Native Serial + Audio Hub:** Automatic handshake (`\x01ID?` → `KILOCW_KEYER_V1:HB1B`), live WPM sync (`5–60 WPM`), host text TX (`\x02<char>`), `<250 µs` hardware abort (`0x18`), isolated rig keying, **and** onboard physical paddle/straight-key decoding (`\x03<char>`) so hand-keyed transmissions appear live inside KiloCW's TX chat bubbles and ADIF `<NOTES>`.
 - **Mode 2 — Universal Browser & Mobile USB HID Keyer (Zero Drivers):** Works out-of-the-box with physical paddles or straight keys across:
@@ -120,7 +123,7 @@ Best of all, the KiloCW Keyer Hub is **not locked to KiloCW alone**. Using a nat
 
 ## How to Use KiloCW
 
-KiloCW provides a minimalist, high-contrast **3-Pane Focused Workspace** tuned for dim shack, mobile, and portable QRP operations:
+KiloCW uses a dark, high-contrast **3-Pane Workspace** laid out for dim shack, mobile, and portable QRP setups:
 
 1. **Top Audio & Keyer Bar + Interactive Waterfall (`200–1,200 Hz`):**
    - **Zero-Click 5-Tier Audio Auto-Start:** Automatically activates the highest-priority input on launch and hot-plug (`P1 KiloCW Hub` → `P2 Rig Interface` → `P3 USB Audio` → `P4 3.5mm Line-In` → `P5 Built-In Mic`).
@@ -152,6 +155,13 @@ KiloCW provides a minimalist, high-contrast **3-Pane Focused Workspace** tuned f
 | `Cmd+Shift+K` | Toggle offline Simulated KiloCW Keyer |
 | `Cmd+E` | Export ADIF 3.1.4 logbook |
 | `Cmd+Shift+P` | Export session chat transcript to PDF / Print |
+
+---
+
+## Documentation & API Reference
+
+- **Project Site:** [https://kilodelta8.github.io/KiloCW/](https://kilodelta8.github.io/KiloCW/)
+- **Doxygen API Reference:** [https://kilodelta8.github.io/KiloCW/api/](https://kilodelta8.github.io/KiloCW/api/) — generated from `Doxyfile` for `libkilocw_core` (C++20), `kilocw_bridge.h` (C ABI), and platform HALs. To build locally: `doxygen Doxyfile` (outputs HTML to `docs/doxygen/html/index.html`).
 
 ---
 

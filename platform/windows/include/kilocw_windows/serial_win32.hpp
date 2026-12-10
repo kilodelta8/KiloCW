@@ -19,104 +19,101 @@
 
 namespace kilocw::windows_hal {
 
-/// @brief Metadata descriptor for a Windows COM serial port discovered via SetupAPI (`GUID_DEVINTERFACE_COMPORT`).
+/// @brief Metadata for a Windows COM port discovered via SetupAPI (GUID_DEVINTERFACE_COMPORT).
 struct Win32SerialPortInfo {
-    /// @brief Short Win32 port name (e.g. `"COM3"`).
+    /// @brief Short COM port name (e.g. "COM3").
     std::string port_name;
-    /// @brief Full Win32 device namespace path suitable for `CreateFileW` (e.g. `"\\\\.\\COM3"`).
+    /// @brief Win32 device namespace path for CreateFileW (e.g. "\\\\.\\COM3").
     std::string device_path;
-    /// @brief Windows Device Manager friendly name (e.g. `"USB Serial Device (COM3)"`).
+    /// @brief Device Manager friendly name (e.g. "USB Serial Device (COM3)").
     std::string friendly_name;
-    /// @brief Raw PNP hardware ID string (used to extract `VID_xxxx` & `PID_xxxx`).
+    /// @brief Raw PnP hardware ID string (used to parse VID_xxxx / PID_xxxx).
     std::string hardware_id;
-    /// @brief Parsed USB Vendor ID (`0x303A` for Espressif ESP32-S3, `0` if unavailable).
+    /// @brief USB Vendor ID (0x303A for Espressif ESP32-S3, 0 if unknown).
     uint16_t usb_vid = 0;
-    /// @brief Parsed USB Product ID (`0` if unavailable).
+    /// @brief USB Product ID (0 if unknown).
     uint16_t usb_pid = 0;
-    /// @brief True if the port matches Espressif ESP32-S3 (`VID_303A`) or a KiloCW Keyer descriptor.
+    /// @brief True if VID is 0x303A (Espressif) or the friendly name mentions KiloCW.
     bool is_espressif_esp32s3 = false;
 };
 
-/// @brief Enumerates active Windows COM ports via SetupAPI (`GUID_DEVINTERFACE_COMPORT`).
-/// @return Vector of discovered `Win32SerialPortInfo` entries sorted with Espressif ESP32-S3 ports first.
+/// @brief Enumerates active Windows COM ports via SetupAPI (GUID_DEVINTERFACE_COMPORT).
+/// @return Discovered ports, sorted with Espressif ESP32-S3 ports first.
 std::vector<Win32SerialPortInfo> list_win32_com_ports();
 
-/// @brief Native Windows `hal::KeyerDriver` using non-blocking Win32 `OVERLAPPED` serial I/O (`115200 8N1`).
+/// @brief Windows hal::KeyerDriver using non-blocking OVERLAPPED serial I/O (115200 8N1).
 /// @details
-/// Supports:
-/// - **KiloCW Keyer Hub Protocol** (`\x01ID?` -> `KILOCW_KEYER_V1:HB1B`, `\x01WPM:<wpm>\n`, `\x02<char>` live
-///   TX character framing with hardware echo, `\x01K1\n`/`\x01K0\n`, and `0x18` instant hardware abort).
-/// - **DTR/RTS Fallback Keying** via `EscapeCommFunction` (`SETDTR`/`CLRDTR`, `SETRTS`/`CLRRTS`) for generic
-///   USB-to-Serial optocoupler / Digirig straight-key adapters.
+/// Supports the KiloCW Keyer Hub protocol (\x01ID?, \x01WPM, \x02<char>, \x01K1/\x01K0, 0x18 abort)
+/// and falls back to DTR/RTS keying via EscapeCommFunction for generic USB-serial optocouplers.
 class Win32SerialKeyer final : public hal::KeyerDriver {
 public:
-    /// @brief Constructs a closed `Win32SerialKeyer`.
+    /// @brief Constructs a closed Win32SerialKeyer.
     Win32SerialKeyer() = default;
 
-    /// @brief Safely releases key-down/PTT and closes any open COM handle.
+    /// @brief Releases key-down/PTT and closes any open COM handle.
     ~Win32SerialKeyer() override;
 
     Win32SerialKeyer(const Win32SerialKeyer&) = delete;
     Win32SerialKeyer& operator=(const Win32SerialKeyer&) = delete;
 
-    /// @brief Returns the human-readable driver name (`"Win32 OVERLAPPED Serial Keyer"`).
+    /// @brief Returns the driver name ("Win32 OVERLAPPED Serial Keyer").
     const char* name() const noexcept override { return "Win32 OVERLAPPED Serial Keyer"; }
 
-    /// @brief Opens a COM port (`"COM3"` or `"\\\\.\\COM3"`) at `115200 8N1`, probing KiloCW handshake with DTR/RTS fallback.
-    /// @param target COM port name or full Win32 device path.
-    /// @return `true` if opened cleanly; `false` on Win32 error.
+    /// @brief Opens a COM port at 115200 8N1, probing KiloCW handshake with DTR/RTS fallback.
+    /// @param target COM port name or Win32 device path.
+    /// @return True if opened.
     bool open(const std::string& target) override;
 
     /// @brief Opens a COM port with explicit handshake requirement and baud rate.
-    /// @param target COM port name (e.g. `"COM4"`).
-    /// @param require_kilocw_handshake If `true`, fails when `\x01ID?` does not return `KILOCW_KEYER_V1`.
-    /// @param baud_rate Serial baud rate (default `115200`).
-    /// @return `true` if opened and verified cleanly; `false` otherwise.
+    /// @param target COM port name (e.g. "COM4").
+    /// @param require_kilocw_handshake If true, fails unless \x01ID? returns KILOCW_KEYER_V1.
+    /// @param baud_rate Serial baud rate (default 115200).
+    /// @return True if opened and verified.
     bool open_port(const std::string& target, bool require_kilocw_handshake, int baud_rate = 115200);
 
-    /// @brief Cleanly aborts active keying, clears DTR/RTS, and closes the Win32 COM handle.
+    /// @brief Aborts active keying, clears DTR/RTS, and closes the COM handle.
     void close() override;
 
-    /// @brief Returns whether the Win32 COM port handle is currently open.
+    /// @brief Returns whether the COM handle is open.
     bool is_open() const noexcept override;
 
-    /// @brief Asserts or releases CW key-down using KiloCW protocol (`\x01K1\n`/`\x01K0\n`) and/or DTR/RTS lines.
-    /// @param down `true` for key-down (mark), `false` for key-up (space).
+    /// @brief Asserts or releases CW key-down via KiloCW protocol (\x01K1/\x01K0) or DTR/RTS.
+    /// @param down True for key-down (mark), false for key-up (space).
     void set_key_down(bool down) override;
 
-    /// @brief Synchronizes WPM speed to a connected KiloCW Keyer Hub (`\x01WPM:<wpm>\n`).
-    /// @param wpm Active transmit speed (`5`–`45` WPM).
+    /// @brief Sends WPM speed (\x01WPM:<wpm>\n) to a connected KiloCW Keyer Hub.
+    /// @param wpm Transmit speed in WPM (clamped to 5-60).
     void set_wpm(float wpm) override;
 
-    /// @brief Sends `0x18` instant hardware abort byte, `\x01ABORT\n`, purges TX buffers, and drops DTR/RTS immediately.
+    /// @brief Sends 0x18 abort + \x01ABORT\n, purges TX buffers, and drops DTR/RTS.
     void abort() override;
 
-    /// @brief Sends a single live character using the KiloCW Keyer Hub `\x02<char>` frame.
-    /// @param ch Uppercase ASCII character to transmit via hardware keyer.
-    /// @return `true` if written cleanly to a verified KiloCW Keyer Hub.
+    /// @brief Sends a single live character framed as \x02<char>.
+    /// @param ch ASCII character to transmit.
+    /// @return True if written to a verified KiloCW Keyer Hub.
     bool send_live_char(char ch);
 
-    /// @brief Non-blockingly drains any echoed TX characters or status bytes returned by the hardware keyer.
-    /// @return Newly received UTF-8/ASCII bytes (empty if none available).
+    /// @brief Non-blockingly drains echoed TX characters (\x02<char>) from the keyer.
+    /// @return Newly received TX echo bytes.
     std::string poll_rx_echo();
 
-    /// @brief Non-blockingly drains `\x03<char>` locally hand-keyed paddle echo characters.
-    /// @return Decoded physical paddle characters emitted by the KiloCW Keyer Hub.
+    /// @brief Non-blockingly drains \x03<char> hand-keyed paddle echo characters.
+    /// @return Decoded physical paddle characters.
     std::string poll_paddle_echo();
 
-    /// @brief Sends a single SOH-framed (`\x01<command>\n`) control command to the KiloCW Keyer Hub.
+    /// @brief Sends a single SOH-framed (\x01<command>\n) control command to the KiloCW Keyer Hub.
     bool send_hub_control(const std::string& command);
 
-    /// @brief Returns whether the active connection passed the `KILOCW_KEYER_V1` hardware handshake.
+    /// @brief Returns whether the active port passed the KILOCW_KEYER_V1 handshake.
     bool is_kilocw_native() const noexcept { return kilocw_native_.load(std::memory_order_acquire); }
 
-    /// @brief Returns the active COM port name (e.g. `"COM4"`).
+    /// @brief Returns the active COM port name (e.g. "COM4").
     std::string port_name() const;
 
-    /// @brief Returns the hardware firmware banner returned by `\x01ID?` (e.g. `"KILOCW_KEYER_V1:HB1B"`).
+    /// @brief Returns the firmware banner returned by \x01ID? (e.g. "KILOCW_KEYER_V1:HB1B").
     std::string firmware_banner() const;
 
-    /// @brief Returns the last diagnostic error string recorded by serial open/handshake/write operations.
+    /// @brief Returns the last diagnostic error string.
     std::string last_error() const;
 
 private:

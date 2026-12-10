@@ -2,43 +2,40 @@
 // @file: platform/macos/Sources/TxComposeView.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-07
-// @description: Permanent docked bottom CW transmit compose bar with grayed-out disabled state when no USB keyer is attached, SAIT live keying, quick station/ProSign macros, and dual-stage Esc abort.
+// @description: Docked bottom CW transmit bar with keyer lockout state, SAIT live keying, macros, and Esc abort.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import SwiftUI
 
-/// @brief Permanent horizontal rectangular TX bar docked at the bottom of the chat-room pane.
-///        - Always visible (`Cmd+I` / `Ctrl+I` focuses cursor inside it).
-///        - Disabled and clearly grayed out with `"Connect USB Keyer to Enable Text TX"` when no
-///          supported USB keyer (or simulator) is connected; lights up automatically upon USB connect.
-///        - Includes `SAIT` ("Send As I Text") toggle, WPM sync pill, quick station/ProSign macro buttons,
-///          live FIFO progress banner, and immediate `ABORT` (`0x18`).
+/// @brief Docked horizontal TX bar at the bottom of the chat pane (`Cmd+I` / `Ctrl+I` focuses it).
+///        Grayed out until a USB keyer (or simulator) is connected. Includes SAIT live keying,
+///        WPM sync, station/ProSign macros, FIFO progress banner, and `0x18` abort.
 struct InlineBottomTxBar: View {
     // MARK: - Observed ViewModel & Local Input State
 
-    /// @brief Shared reactive ViewModel managing TX FIFO queue, keyer presence gate, station macros, and ProSigns.
+    /// @brief Shared ViewModel managing TX FIFO queue, presence gate, station macros, and ProSigns.
     @ObservedObject var vm: EngineViewModel
-    /// @brief Local uppercase draft buffer bound to the horizontal TX entry field.
+    /// @brief Local uppercase draft buffer for the TX entry field.
     @State private var draftText: String = ""
-    /// @brief Tracks previously transmitted string length in SAIT mode so only newly typed characters are sent.
+    /// @brief Previously transmitted draft length in SAIT mode so only new characters are keyed.
     @State private var lastLiveLength: Int = 0
-    /// @brief SwiftUI focus binding focused via `Cmd+I`/`Ctrl+I`, submit, SAIT toggle, or hardware unlock.
+    /// @brief SwiftUI focus binding triggered by shortcuts, submit, SAIT toggle, or hardware unlock.
     @FocusState private var composeFocused: Bool
 
     // MARK: - Derived Queue Telemetry
 
-    /// @brief Count of buffered FIFO lines waiting behind the currently transmitting line (`state == 0`).
+    /// @brief Number of FIFO lines waiting behind the active line (`state == 0`).
     private var queuedPendingCount: Int {
         vm.txQueueItems.filter { $0.state == 0 }.count
     }
 
-    /// @brief Currently keying FIFO item (`state == 1`), or `nil` when transmitter is idle.
+    /// @brief Active keying FIFO item (`state == 1`), or `nil` when idle.
     private var activeSendingItem: TxQueueItemModel? {
         vm.txQueueItems.first(where: { $0.state == 1 })
     }
 
-    /// @brief Inserts a station macro or CW ProSign snippet cleanly into `draftText` (or live TX in SAIT mode).
+    /// @brief Inserts a station macro or ProSign into `draftText` (or sends live in SAIT mode).
     private func insertSnippet(_ snippet: String) {
         guard vm.isTextTxUnlocked else { return }
         let trimmed = snippet.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -62,10 +59,9 @@ struct InlineBottomTxBar: View {
 
     // MARK: - View Body
 
-    /// @brief Renders live FIFO progress strip, quick station/ProSign chips, and the permanent horizontal TX input bar.
+    /// @brief FIFO progress banner, macro chips, and TX input bar.
     var body: some View {
         VStack(spacing: 5) {
-            // Section 1: Compact live FIFO progress banner splitting sent characters (green) vs remaining characters (white).
             if let sending = activeSendingItem {
                 HStack(spacing: 8) {
                     Text("[SENDING]")
@@ -104,7 +100,6 @@ struct InlineBottomTxBar: View {
                 .cornerRadius(4)
             }
 
-            // Section 2: Quick Station Macros (auto-populated from Settings) & Enabled CW ProSigns (when keyer connected).
             if vm.isTextTxUnlocked {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
@@ -140,7 +135,6 @@ struct InlineBottomTxBar: View {
                 }
             }
 
-            // Section 3: Permanent Horizontal Rectangular TX Input Bar (grayed out / disabled when no USB keyer connected).
             HStack(spacing: 8) {
                 HStack(spacing: 5) {
                     Circle()
@@ -153,7 +147,6 @@ struct InlineBottomTxBar: View {
                         .foregroundColor(vm.isTextTxUnlocked ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(white: 0.45))
                 }
 
-                // SAIT ("Send As I Text") Checkbox Toggle — disabled & grayed out without USB keyer.
                 Button(action: {
                     vm.setSaitEnabled(!vm.saitEnabled)
                     draftText = ""
@@ -183,7 +176,6 @@ struct InlineBottomTxBar: View {
                 .disabled(!vm.isTextTxUnlocked)
                 .help("SAIT (Send As I Text): Checked transmits each character immediately as typed; Unchecked buffers until Enter (FIFO queue).")
 
-                // Permanent Horizontal Rectangular Text Entry Field
                 TextField(
                     vm.isTextTxUnlocked
                         ? (vm.saitEnabled
@@ -242,7 +234,6 @@ struct InlineBottomTxBar: View {
                     }
                 }
 
-                // Compact TX WPM / Sync-to-RX Toggle Pill.
                 Button(action: { vm.setTxSyncToRx(!vm.txSyncToRx) }) {
                     HStack(spacing: 3) {
                         Image(systemName: vm.txSyncToRx ? "link" : "speedometer")
@@ -260,7 +251,6 @@ struct InlineBottomTxBar: View {
                 .disabled(!vm.isTextTxUnlocked)
                 .help(vm.txSyncToRx ? "TX speed synced to RX WPM (click to unlock)" : "Manual TX WPM (click to sync to RX)")
 
-                // Context-sensitive action button: red ABORT while transmitting, or amber Send in Enter-buffered mode.
                 if vm.isTxTransmitting {
                     Button(action: { vm.abortTx() }) {
                         Text("ABORT")

@@ -66,7 +66,7 @@ typedef struct KiloCWTxItem {
     /// @brief Monotonically increasing unique queue item identifier.
     uint64_t id;
     /// @brief Item lifecycle state: `0=Queued`, `1=Sending`, `2=Sent`, `3=Aborted`.
-    int32_t state;  // 0=Queued, 1=Sending, 2=Sent, 3=Aborted
+    int32_t state;
     /// @brief Count of characters from `text` already keyed out.
     uint32_t chars_sent;
     /// @brief Null-terminated UTF-8/ASCII text payload (truncated to 255 bytes if longer).
@@ -78,9 +78,9 @@ typedef struct KiloCWChatMessage {
     /// @brief Monotonically increasing session message identifier.
     uint64_t id;
     /// @brief Traffic direction: `0=RX`, `1=TX`.
-    int32_t direction;  // 0=RX, 1=TX
+    int32_t direction;
     /// @brief Null-terminated UTC timestamp string formatted as `"HH:MMZ"`.
-    char utc_time[16];  // "HH:MMZ"
+    char utc_time[16];
     /// @brief Null-terminated operating frequency string in MHz (e.g., `"7.030"`).
     char freq_mhz[24];
     /// @brief Null-terminated amateur band designation (e.g., `"40m"`).
@@ -96,7 +96,7 @@ typedef struct KiloCWKeyerProfile {
     /// @brief Null-terminated human-readable display name.
     char display_name[96];
     /// @brief Protocol enum: `0=None`, `1=KiloCwNative`, `2=WinKeyer`, `3=SerialDtrRts`, `4=SimulatedKiloCw`.
-    int32_t protocol;  // 0=None, 1=KiloCwNative, 2=WinKeyer, 3=SerialDtrRts, 4=SimulatedKiloCw
+    int32_t protocol;
     /// @brief Serial port baud rate in bps.
     int32_t baud_rate;
     /// @brief USB Vendor ID (`0` = wildcard).
@@ -142,27 +142,27 @@ typedef struct KiloCWQsoRecord {
     /// @brief Null-terminated contacted station callsign (`<CALL>`).
     char callsign[32];
     /// @brief Null-terminated UTC QSO date in `YYYYMMDD` format (`<QSO_DATE>`).
-    char qso_date[16];  // YYYYMMDD
+    char qso_date[16];
     /// @brief Null-terminated UTC QSO start time in `HHMMSS` format (`<TIME_ON>`).
-    char time_on[16];   // HHMMSS
+    char time_on[16];
     /// @brief Null-terminated UTC QSO end time in `HHMMSS` format (`<TIME_OFF>`).
-    char time_off[16];  // HHMMSS
+    char time_off[16];
     /// @brief Null-terminated frequency string in MHz, e.g. `"7.030"` (`<FREQ>`).
-    char freq_mhz[24];  // e.g. "7.030"
+    char freq_mhz[24];
     /// @brief Null-terminated amateur band designation, e.g. `"40m"` (`<BAND>`).
-    char band[16];      // e.g. "40m"
+    char band[16];
     /// @brief Null-terminated mode string, typically `"CW"` (`<MODE>`).
-    char mode[16];      // "CW"
+    char mode[16];
     /// @brief Null-terminated sent signal report, e.g. `"599"` (`<RST_SENT>`).
-    char rst_sent[16];  // "599"
+    char rst_sent[16];
     /// @brief Null-terminated received signal report, e.g. `"599"` (`<RST_RCVD>`).
-    char rst_rcvd[16];  // "599"
+    char rst_rcvd[16];
     /// @brief Null-terminated optional ADIF `<CONTEST_ID>` (e.g., `"POTA"`, `"CWT"`).
-    char contest_id[64]; // Optional ADIF <CONTEST_ID> (e.g. "POTA", "CWT")
+    char contest_id[64];
     /// @brief Null-terminated short single-line QSO comment (`<COMMENT>`).
     char comment[256];
     /// @brief Null-terminated multi-line QSO notes / auto-attached chat transcript (`<NOTES>`).
-    char notes[1024];   // ADIF 3.1.4 <NOTES> chat transcript
+    char notes[1024];
 } KiloCWQsoRecord;
 
 /// @brief C-compatible mirror of `kilocw::StationProfile` for ADIF 3.1.4 auto-population.
@@ -322,7 +322,7 @@ size_t kilocw_get_active_qso_notes(const KiloCWEngineHandle* handle,
 /// @brief Sets the TX text entry mode (`0=SendOnEnter`, `1=SendAsYouType`).
 /// @param handle Valid engine handle.
 /// @param mode Integer representation of `kilocw::TxSendMode`.
-void kilocw_set_tx_mode(KiloCWEngineHandle* handle, int32_t mode);  // 0=SendOnEnter, 1=SendAsYouType
+void kilocw_set_tx_mode(KiloCWEngineHandle* handle, int32_t mode);
 
 /// @brief Returns the active TX text entry mode (`0=SendOnEnter`, `1=SendAsYouType`).
 /// @param handle Valid engine handle.

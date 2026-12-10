@@ -10,8 +10,7 @@
 set(KILOCW_PNG_MASTER "${CMAKE_SOURCE_DIR}/assets/icon.png")
 set(KILOCW_WIN_ICO    "${CMAKE_SOURCE_DIR}/assets/KiloCW.ico")
 
-# Automatically generate/refresh assets/KiloCW.ico (16..256 px PNG-in-ICO) from assets/icon.png
-# during CMake configure on Windows using built-in .NET System.Drawing via PowerShell when needed.
+# Regenerate multi-size PNG-in-ICO (16..256 px) from icon.png via .NET System.Drawing when out of date.
 if(WIN32 AND EXISTS "${KILOCW_PNG_MASTER}")
     if(NOT EXISTS "${KILOCW_WIN_ICO}" OR "${KILOCW_PNG_MASTER}" IS_NEWER_THAN "${KILOCW_WIN_ICO}")
         find_program(POWERSHELL_EXE NAMES pwsh powershell)
@@ -64,9 +63,6 @@ $bw.Dispose(); $fs.Dispose()
     endif()
 endif()
 
-# @target KiloCW
-#   Native Windows 10/11 GUI executable linking libkilocw_core, WASAPI audio, SetupAPI/OVERLAPPED serial,
-#   Direct2D/Direct3D11 hardware-accelerated waterfall, Win32 controls, and embedded KiloCW.ico resources.
 add_executable(KiloCW WIN32
     src/audio_wasapi.cpp
     src/serial_win32.cpp
@@ -114,7 +110,6 @@ if(MSVC)
     set_target_properties(KiloCW PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
-# Install KiloCW.exe alongside its icon resource for standalone or Start Menu installations
 install(TARGETS KiloCW RUNTIME DESTINATION .)
 if(EXISTS "${KILOCW_WIN_ICO}")
     install(FILES "${KILOCW_WIN_ICO}" DESTINATION .)

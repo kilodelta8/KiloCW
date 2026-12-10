@@ -29,7 +29,7 @@ public:
     /// @brief Constructs a closed serial keyer driver in default combined backend mode.
     SerialKeyer() = default;
 
-    /// @brief Destructor ensuring key-up abort and clean serial descriptor closure.
+    /// @brief Aborts active keying and closes the open serial descriptor on teardown.
     ~SerialKeyer() override;
 
     /// @brief Deleted copy constructor (owns a unique OS file descriptor).

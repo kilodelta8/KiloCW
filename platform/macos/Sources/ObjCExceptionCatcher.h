@@ -2,7 +2,7 @@
 // @file: platform/macos/Sources/ObjCExceptionCatcher.h
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Objective-C @try/@catch bridge preventing AVAudioEngine NSExceptions from aborting Swift
+// @description: Objective-C @try/@catch wrapper preventing AVAudioEngine NSExceptions from aborting Swift.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -13,12 +13,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// @brief Executes a non-escaping block inside an Objective-C `@try/@catch` frame so
-///        AVFAudio/CoreAudio `NSException`s (e.g. `AVAudioIONodeImpl::SetOutputFormat`)
-///        are converted cleanly into `NSError` instead of terminating with `SIGABRT`.
-/// @param block Work block to execute safely.
-/// @param outError Optional out-parameter receiving the captured exception details on failure.
-/// @return `YES` if `block` completed without throwing an `NSException`; `NO` if caught.
+/// @brief Runs a non-escaping block inside `@try/@catch` so AVFAudio/CoreAudio
+///        `NSException`s (e.g. `AVAudioIONodeImpl::SetOutputFormat`) become `NSError`
+///        values instead of terminating with `SIGABRT`.
+/// @param block Block to run.
+/// @param outError Receives exception details if an `NSException` is caught.
+/// @return `YES` on normal completion, `NO` if an exception was caught.
 BOOL KiloCWTryCatchObjC(void (NS_NOESCAPE ^block)(void), NSError * _Nullable * _Nullable outError);
 
 NS_ASSUME_NONNULL_END

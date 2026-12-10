@@ -2,44 +2,43 @@
 // @file: platform/macos/Sources/QsoLoggerView.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Collapsible rapid keyboard-first QSL/ADIF 3.1.4 logger pane featuring live UTC telemetry, Date/Contest grouping, and 3-scope filtered ADIF export popover.
+// @description: Collapsible QSL/ADIF 3.1.4 logger pane with UTC clock, Date/Contest grouping, and filtered ADIF export.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import SwiftUI
 
-/// @brief Collapsible right-hand pane (`Cmd+L`) providing rapid keyboard-only QSL / ADIF 3.1.4 logging
-///        with sticky frequency & Contest ID (`<CONTEST_ID>`), UTC Date / Contest grouping,
-///        and 3-scope filtered ADIF export (All QSOs, By Contest, or By Date Range).
+/// @brief Collapsible right-hand pane (`Cmd+L`) for keyboard-first QSL / ADIF 3.1.4 logging
+///        with sticky frequency & Contest ID, UTC Date/Contest grouping, and filtered ADIF export.
 struct QsoLoggerView: View {
     // MARK: - Observed ViewModel & Focus/UI State
 
-    /// @brief Shared reactive ViewModel managing UTC clock, QSO draft fields, logbook records, and ADIF export.
+    /// @brief Shared ViewModel managing UTC clock, QSO draft fields, logbook records, and ADIF export.
     @ObservedObject var vm: EngineViewModel
 
-    /// @brief Focusable rapid-entry fields supporting chained Enter/Tab navigation through the log form.
+    /// @brief Focusable entry fields for Enter/Tab form progression.
     private enum Field: Hashable {
-        /// @brief Sticky operating frequency in MHz (derives amateur band automatically).
+        /// @brief Sticky operating frequency in MHz (derives band).
         case freq
-        /// @brief Optional sticky ADIF `<CONTEST_ID>` tag (e.g., `POTA`, `SOTA`, `CWT`, `FIELD-DAY`).
+        /// @brief Optional sticky ADIF `<CONTEST_ID>` tag (e.g. `POTA`, `SOTA`, `CWT`).
         case contest
-        /// @brief Worked station callsign (uppercase; auto-captures `qsoTimeOn`).
+        /// @brief Worked station callsign (uppercase; stamps `qsoTimeOn`).
         case callsign
-        /// @brief Received signal report (`RST_RCVD`, defaults to `599`).
+        /// @brief Received signal report (`RST_RCVD`, default `599`).
         case rstRcvd
-        /// @brief Sent signal report (`RST_SENT`, defaults to `599`).
+        /// @brief Sent signal report (`RST_SENT`, default `599`).
         case rstSent
-        /// @brief Freeform comment/QTH/name field (pressing Enter commits the QSO).
+        /// @brief Freeform comment/QTH/name field (Enter commits the QSO).
         case notes
     }
 
-    /// @brief Active keyboard focus target inside the rapid QSO entry form.
+    /// @brief Active keyboard focus target inside the QSO form.
     @FocusState private var focusedField: Field?
-    /// @brief Controls presentation of the 3-scope filtered ADIF export popover.
+    /// @brief Controls presentation of the ADIF export popover.
     @State private var showExportPopover: Bool = false
-    /// @brief Set of collapsed accordion group keys (`"date:YYYYMMDD"` or `"contest:NAME"`).
+    /// @brief Collapsed accordion group keys (`"date:YYYYMMDD"` or `"contest:NAME"`).
     @State private var collapsedGroups = Set<String>()
-    /// @brief Programmatic focus triggers selecting digit 0 inside `SmartRstField` for RST Rcvd & RST Sent.
+    /// @brief Focus triggers selecting digit 0 inside `SmartRstField` for RST Rcvd & RST Sent.
     @State private var rstRcvdFocusTrigger: Int = 0
     @State private var rstSentFocusTrigger: Int = 0
 
@@ -112,10 +111,9 @@ struct QsoLoggerView: View {
 
     // MARK: - View Body
 
-    /// @brief Renders the QSL header + export popover, live UTC clock strip, rapid keyboard entry form, and grouped log list.
+    /// @brief QSL header, UTC clock strip, QSO entry form, and grouped log list.
     var body: some View {
         VStack(spacing: 0) {
-            // Section 1: Header bar with QSO counter pill and 3-scope Export ADIF popover button.
             HStack(spacing: 6) {
                 Text("QSL LOG")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -156,7 +154,6 @@ struct QsoLoggerView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // Section 2: Live UTC Date & QSO Time ON / OFF Telemetry Strip.
             VStack(spacing: 3) {
                 HStack {
                     Text(formattedUtcDate)
@@ -183,9 +180,7 @@ struct QsoLoggerView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // Section 3: Rapid Keyboard-Only QSO Entry Form (Enter advances field-by-field and commits on Notes).
             VStack(alignment: .leading, spacing: 8) {
-                // Row 3a: Sticky Frequency (MHz) -> Auto-Derived Band + Fixed CW Mode pill.
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("FREQ (MHz)")
@@ -235,7 +230,6 @@ struct QsoLoggerView: View {
                     }
                 }
 
-                // Row 3b: Sticky Optional Contest ID (auto-uppercased; persists across consecutive contest QSOs).
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("CONTEST ID (OPTIONAL • STICKY)")
@@ -261,7 +255,6 @@ struct QsoLoggerView: View {
                     }
                 }
 
-                // Row 3c: Tab 1 — Worked Callsign (auto-stamps TIME_ON on first character; Enter -> RST Rcvd).
                 VStack(alignment: .leading, spacing: 2) {
                     Text("CALLSIGN")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -288,7 +281,6 @@ struct QsoLoggerView: View {
                     }
                 }
 
-                // Row 3d: Tab 2 & 3 — Smart Digit-by-Digit RST Rcvd -> RST Sent -> Notes (N/n -> 9 cut numbers).
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("RST RCVD")
@@ -336,7 +328,6 @@ struct QsoLoggerView: View {
                     }
                 }
 
-                // Row 3e: Tab 4 — Name / QTH / Notes (Enter commits QSO atomically to ADIF 3.1.4 logbook).
                 VStack(alignment: .leading, spacing: 2) {
                     Text("NAME / QTH / NOTES")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -357,7 +348,6 @@ struct QsoLoggerView: View {
                         .onSubmit { vm.commitQso() }
                 }
 
-                // Commit Button + transient confirmation toast.
                 Button(action: { vm.commitQso() }) {
                     HStack {
                         Image(systemName: "checkmark.circle.fill")
@@ -388,7 +378,6 @@ struct QsoLoggerView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // Section 4: Grouped QSO/QSL Log List (segmented Date | Contest switch + collapsible sections).
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Text("GROUP BY")
@@ -421,7 +410,6 @@ struct QsoLoggerView: View {
                             ForEach(groupedQsos) { group in
                                 let isCollapsed = collapsedGroups.contains(group.key)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    // Collapsible Date / Contest Group Header Accordion
                                     Button(action: {
                                         if isCollapsed {
                                             collapsedGroups.remove(group.key)
@@ -474,7 +462,7 @@ struct QsoLoggerView: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        // After committing a QSO, return keyboard focus directly to the Callsign field for rapid consecutive logging.
+        // Defer focus return briefly so SwiftUI finishes clearing the committed form first.
         .onChange(of: vm.qsoFocusCallsignTrigger) { _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
                 focusedField = .callsign
@@ -591,7 +579,6 @@ private struct FilteredAdifExportPopover: View {
             .labelsHidden()
             .controlSize(.small)
 
-            // Scope-specific configuration controls.
             switch scope {
             case .all:
                 Text("Exports all \(vm.qsoCount) QSO(s) including <CONTEST_ID> and embedded chat <NOTES>.")
@@ -621,7 +608,6 @@ private struct FilteredAdifExportPopover: View {
                 }
             }
 
-            // Action row: Cancel or dispatch the selected ADIF export panel (Return shortcut).
             HStack {
                 Spacer()
                 Button("Cancel") {
@@ -647,7 +633,6 @@ private struct FilteredAdifExportPopover: View {
         }
         .padding(14)
         .frame(width: 310)
-        // Pre-select the first available logged Contest ID when opening the popover.
         .onAppear {
             if selectedContest.isEmpty {
                 selectedContest = vm.loggedContestIDs.first ?? ""

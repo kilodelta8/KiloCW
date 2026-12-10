@@ -51,7 +51,7 @@ public:
     /// @brief Real-time audio playback callback invoked to render mono float TX sidetone / monitor samples.
     using OutputCallback = std::function<void(float* samples, size_t count, int sample_rate)>;
 
-    /// @brief Virtual destructor ensuring safe polymorphic cleanup of platform audio implementations.
+    /// @brief Virtual destructor for polymorphic cleanup of platform audio backends.
     virtual ~AudioHAL() = default;
 
     /// @brief Enumerates all available audio capture devices with transport and priority classification.
@@ -92,7 +92,7 @@ public:
 /// behind a minimal low-latency straight-key edge interface.
 class KeyerDriver {
 public:
-    /// @brief Virtual destructor ensuring safe polymorphic cleanup and key-up teardown.
+    /// @brief Virtual destructor for polymorphic cleanup and key-up teardown.
     virtual ~KeyerDriver() = default;
 
     /// @brief Returns a human-readable driver name for diagnostics and UI status display.
@@ -119,13 +119,11 @@ public:
     /// @brief Optional speed notification forwarded to intelligent microcontroller keyers (e.g. WinKeyer, KiloCW Hub).
     /// @param wpm Active transmit speed in words per minute.
     virtual void set_wpm(float wpm) {
-        // Default no-op implementation for drivers that rely solely on host key-down timing.
         (void)wpm;
     }
 
     /// @brief Immediately forces a safe key-up abort and clears any hardware transmit buffers.
     virtual void abort() {
-        // Default safe abort immediately releases the key line.
         set_key_down(false);
     }
 };

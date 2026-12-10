@@ -200,7 +200,7 @@ static uint32_t g_key_down_start   = 0;
 static uint32_t g_key_up_start     = 0;
 static bool     g_decode_word_sent = true;
 
-// HID state tracking (prevent redundant USB reports).
+// Track held HID keys to avoid redundant USB HID reports.
 static bool g_hid_left_held   = false;
 static bool g_hid_right_held  = false;
 static bool g_hid_single_held = false;
@@ -319,8 +319,8 @@ static void set_buzzer(bool on) {
   }
 }
 
-/// @brief Drives the HB-1B optocoupler key output (GPIO4), LED, and optional buzzer.
-///        In Universal HID mode, the HF rig optocoupler stays safely key-up.
+/// @brief Drives the optocoupler (GPIO4), status LED, and optional buzzer.
+///        Keeps the HF rig optocoupler key-up while in Universal HID mode.
 static void set_rig_key(bool down) {
   const bool allow_rig = (g_cfg.usb_mode != HubUsbMode::UniversalHid);
   g_key_active = down;
@@ -563,8 +563,7 @@ static void execute_wk_command(uint8_t cmd, const uint8_t* args) {
       } else if (sub == 0x03) {  // Host Close
         g_wk_host_open = false;
         abort_all_tx();
-      } else if (sub == 0x04) {  // Echo Test (next byte handled by 2-arg path or immediate)
-        // Handled specially in process_winkeyer_byte so echo byte is read cleanly.
+      } else if (sub == 0x04) {  // Echo Test: 2nd byte is handled via g_wk_expect_echo in process_winkeyer_byte().
       }
       break;
     }
@@ -601,7 +600,7 @@ static void execute_wk_command(uint8_t cmd, const uint8_t* args) {
 static bool g_wk_expect_echo = false;
 
 static void process_winkeyer_byte(uint8_t b) {
-  // Always allow KiloCW \x01 control frame escape so KiloCW Settings can switch modes back.
+  // Always accept KiloCW \x01 control frames so host settings can switch out of Winkeyer2 mode.
   if (g_in_ctrl_frame) {
     if (b == '\n' || b == '\r') {
       g_ctrl_buf[g_ctrl_len] = '\0';
@@ -679,7 +678,6 @@ static void process_winkeyer_byte(uint8_t b) {
     return;
   }
 
-  // Printable ASCII character to transmit
   if (b >= 0x20 && b <= 0x7E) {
     tx_ring_push(static_cast<char>(b));
   }
@@ -825,7 +823,7 @@ static void service_host_tx() {
         g_tx_state    = TxElemState::InterElemGap;
         g_tx_deadline = now + dit;
       } else {
-        // Character finished keying -> echo progress back to host
+        // Echo completed character back to host.
         if (g_cfg.usb_mode == HubUsbMode::KiloCwNative) {
           HOST_SERIAL.write(static_cast<uint8_t>(0x02));
           HOST_SERIAL.write(static_cast<uint8_t>(g_cur_char));
@@ -1138,7 +1136,6 @@ void setup() {
   load_config_nvs();
 
 #if KILOCW_TINYUSB_COMPOSITE
-  // Configure composite USB device descriptors & <100 mA power budget for iOS/Android
   USB.productName("KiloCW Keyer Hub");
   USB.manufacturerName("KD8UFZ Labs");
   USB.usbPower(90);  // 90 mA maxPower prevents iOS/iPadOS/Android accessory power warnings

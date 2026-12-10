@@ -2,7 +2,7 @@
 // @file: core/src/engine.cpp
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Core KiloCW orchestration engine uniting RX DSP, TX keyer queue, speaker monitor, chat transcript, ADIF logging, and OrdnanceOS sync.
+// @description: Core KiloCW engine uniting RX DSP, TX keyer queue, speaker monitor, chat transcript, ADIF logging, and OrdnanceOS sync.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -90,23 +90,20 @@ void KiloCWEngine::set_sample_rate(int sample_rate) {
 /// @param samples Pointer to mono float32 audio samples.
 /// @param count Number of samples in @p samples.
 void KiloCWEngine::process_rx_audio(const float* samples, size_t count) {
-    // Ignore hardware microphone/line-in audio while the built-in test signal generator is driving RX.
+    // Built-in test generator drives RX while enabled.
     if (test_signal_enabled_.load(std::memory_order_relaxed)) {
-        return;  // Built-in test generator drives RX while enabled
+        return;
     }
     if (samples == nullptr || count == 0) {
         return;
     }
-    // Feed audio stall watchdog with current monotonic timestamp.
     last_rx_audio_ms_.store(monotonic_ms(), std::memory_order_relaxed);
 
-    // Push live incoming RX audio into lock-free pass-through ring buffer
-    // (only when Speaker Monitor is enabled and not actively transmitting to avoid acoustic/RF feedback).
+    // Push live RX audio into SPSC monitor ring unless transmitting (prevents acoustic/RF feedback).
     if (speaker_monitor_enabled_.load(std::memory_order_relaxed) && !tx_queue_.is_transmitting()) {
         monitor_ring_.push(samples, count);
     }
 
-    // Serialize access to RX DSP pipeline, waterfall queue, and decoded text buffer.
     std::lock_guard<std::mutex> lock(rx_mu_);
     rx_pipeline_.process_samples(samples, count);
 }
@@ -295,7 +292,6 @@ float KiloCWEngine::farnsworth_wpm() const {
 /// @param sync True to track RX WPM automatically; false for independent manual TX WPM.
 void KiloCWEngine::set_tx_sync_to_rx(bool sync) {
     tx_sync_to_rx_.store(sync, std::memory_order_relaxed);
-    // Immediately apply current estimated RX WPM when enabling sync.
     if (sync) {
         const float rx_wpm = telemetry().estimated_wpm;
         tx_queue_.set_wpm(rx_wpm);
@@ -473,7 +469,6 @@ KeyerStatus KiloCWEngine::keyer_status() const {
     s.last_error = serial_keyer_.last_error();
 
     if (serial_keyer_.is_open()) {
-        // Real physical serial/USB keyer connected.
         const auto p = serial_keyer_.active_profile();
         s.connected = true;
         s.simulated = false;
@@ -485,7 +480,6 @@ KeyerStatus KiloCWEngine::keyer_status() const {
         s.paired_audio_hint = p.paired_audio_hint;
         s.has_integrated_trs_audio = p.has_integrated_trs_audio;
     } else if (simulated_keyer_enabled_.load(std::memory_order_relaxed)) {
-        // Virtual KiloCW TRS-USB keyer active for offline/demo operation.
         s.connected = true;
         s.simulated = true;
         s.protocol = KeyerProtocol::SimulatedKiloCw;
@@ -496,7 +490,6 @@ KeyerStatus KiloCWEngine::keyer_status() const {
         s.paired_audio_hint = "KiloCW";
         s.has_integrated_trs_audio = true;
     } else {
-        // No keyer attached; operator may still use straight key / paddle directly on transceiver.
         s.connected = false;
         s.simulated = false;
         s.protocol = KeyerProtocol::None;
@@ -629,7 +622,6 @@ void KiloCWEngine::render_tx_audio(float* out, size_t count, int sample_rate) {
             }
         }
 
-        // Synthesize raised-cosine sidetone sine wave for this sub-block.
         sidetone_keyer_.render(out + offset, chunk, sr);
         offset += chunk;
     }
@@ -813,7 +805,6 @@ bool KiloCWEngine::check_audio_stall_ms(int64_t timeout_ms) const {
         return false;
     }
     const int64_t last = last_rx_audio_ms_.load(std::memory_order_relaxed);
-    // Stream has not yet been marked started or delivered any audio.
     if (last <= 0) {
         return false;
     }

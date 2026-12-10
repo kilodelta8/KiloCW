@@ -2,7 +2,7 @@
 // @file: platform/macos/Sources/CoreAudioManager.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Native macOS CoreAudio device enumeration, 5-tier smart source classification, hot-plug property listeners, standalone AUHAL RX capture, and output-only AVAudioEngine TX/monitor rendering.
+// @description: CoreAudio device enumeration, 5-tier source classification, hot-plug listeners, AUHAL RX capture, and output-only AVAudioEngine rendering.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -11,18 +11,18 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 
-/// @brief 5-tier smart audio input classification determining automatic routing priority and UI badge styling.
+/// @brief 5-tier audio input classification used for automatic routing priority and UI badges.
 enum AudioSourceClass: Int, Hashable {
-    /// @brief Fallback classification for unrecognized virtual or aggregate devices.
+    /// @brief Fallback for unrecognized virtual or aggregate devices.
     case unknown = 0
-    /// @brief Priority 4/5: Built-in 3.5mm TRRS Line-In or Internal Mac Microphone.
-    case builtInTrrs = 1      // Priority 4/5: Built-in 3.5mm TRRS Line-In or Internal Mic
-    /// @brief Priority 3: Generic USB audio dongle or class-compliant USB interface.
-    case usbRigAudio = 2      // Priority 3: Generic USB Audio Device
-    /// @brief Priority 1: Proprietary KiloCW USB Keyer Hub (integrated TRS-USB audio).
-    case kiloCwHardware = 3   // Priority 1: Proprietary KiloCW USB Keyer Hub
-    /// @brief Priority 2: Supported third-party amateur radio / keyer interface (Digirig, Signalink, WinKeyer, Rig CODEC).
-    case thirdPartyRadio = 4  // Priority 2: Supported 3rd-Party Keyer / Radio Interface (Digirig, Signalink, WinKeyer)
+    /// @brief Priority 4/5: Built-in 3.5mm TRRS Line-In or internal Mac microphone.
+    case builtInTrrs = 1
+    /// @brief Priority 3: Generic USB audio device.
+    case usbRigAudio = 2
+    /// @brief Priority 1: KiloCW USB Keyer Hub (integrated TRS-USB audio).
+    case kiloCwHardware = 3
+    /// @brief Priority 2: Supported third-party radio/keyer interface (Digirig, Signalink, WinKeyer, Rig CODEC).
+    case thirdPartyRadio = 4
 
     /// @brief Compact uppercase badge text displayed beside the audio device picker in `AudioBarView`.
     var shortBadge: String {
@@ -59,12 +59,12 @@ struct AudioInputDevice: Identifiable, Hashable {
     let name: String
     /// @brief Nominal hardware sample rate in Hz reported by CoreAudio.
     let sampleRate: Double
-    /// @brief Classified smart source tier (`kiloCwHardware`, `thirdPartyRadio`, `usbRigAudio`, `builtInTrrs`, `unknown`).
+    /// @brief Classified source tier.
     let sourceClass: AudioSourceClass
-    /// @brief `true` when this device represents Priority 4 (3.5mm external mic / line-in jack).
-    let isExternalLineIn: Bool     // Priority 4: 3.5mm external mic / line-in jack
-    /// @brief `true` when this device is Priority 5 (Mac built-in internal mic where live speaker monitor defaults OFF).
-    let isInternalLaptopMic: Bool  // Priority 5: Mac's built-in internal microphone (monitor defaults OFF)
+    /// @brief `true` for Priority 4 (3.5mm external mic / line-in jack).
+    let isExternalLineIn: Bool
+    /// @brief `true` for Priority 5 (Mac internal mic, where speaker monitor defaults OFF).
+    let isInternalLaptopMic: Bool
 
     // MARK: - Derived Identity & Priority Helpers
 
@@ -133,8 +133,8 @@ private final class AUHALInputContext {
         self.monoBuffer = UnsafeMutablePointer<Float>.allocate(capacity: cap)
     }
 
-    /// @brief Ensures scratch buffers can hold at least `frames` frames (rare fallback if driver raises slice size).
-    /// @param frames Requested frame count from `AURenderCallback`.
+    /// @brief Grows scratch buffers if a driver delivers more frames than the initial allocation.
+    /// @param frames Frame count requested by `AURenderCallback`.
     func ensureCapacity(frames: Int) {
         guard frames > capacityFrames else { return }
         interleavedBuffer.deallocate()
@@ -151,17 +151,13 @@ private final class AUHALInputContext {
     }
 }
 
-/// @brief Native macOS CoreAudio manager handling device enumeration, live hot-plug listeners,
-///        standalone `AUHAL` (`kAudioUnitSubType_HALOutput`) RX capture, and output-only `AVAudioEngine`
-///        TX sidetone / speaker monitor rendering.
-///        - Full CoreAudio input enumeration (built-in mic, 3.5mm external line-in, USB, KiloCW TRS-USB).
-///        - Live hot-plug monitoring for USB devices, default input switches, and 3.5mm TRRS jack insertion.
-///        - Standalone CoreAudio `AUHAL` input capture (bus 1) + separate output-only `AVAudioSourceNode` rendering.
+/// @brief CoreAudio manager for device enumeration, hot-plug listeners, standalone `AUHAL` RX capture,
+///        and output-only `AVAudioEngine` TX sidetone / speaker monitor rendering.
 final class CoreAudioManager {
     // MARK: - Audio Pipelines (Output-Only AVAudioEngine + Standalone AUHAL Input)
 
-    /// @brief Dedicated output-only `AVAudioEngine` (`AVAudioSourceNode` -> `mainMixerNode` -> `outputNode`)
-    ///        driving real-time TX sidetone and RX speaker monitor pass-through without ever accessing `inputNode`.
+    /// @brief Output-only `AVAudioEngine` (`AVAudioSourceNode` -> `mainMixerNode` -> `outputNode`)
+    ///        for TX sidetone and RX speaker monitor; never touches `inputNode`.
     private let outputEngine = AVAudioEngine()
     /// @brief Pull-mode render node invoking `kilocw_render_tx_audio` on the CoreAudio IO thread.
     private var sourceNode: AVAudioSourceNode?
@@ -188,29 +184,26 @@ final class CoreAudioManager {
 
     // MARK: - Built-In CoreAudio FourCC Data Source Constants
 
-    // FourCC data source codes on macOS CoreAudio built-in inputs
     private static let fourCCInternalMic: UInt32 = 0x696D6963  // 'imic'
     private static let fourCCExternalMic: UInt32 = 0x656D6963  // 'emic'
     private static let fourCCLineIn: UInt32 = 0x6C696E65       // 'line'
 
     // MARK: - Engine Attachment & Hot-Plug Listeners
 
-    /// @brief Binds the C++ `libkilocw_core` engine pointer used by real-time input/output audio callbacks.
+    /// @brief Binds the C++ `libkilocw_core` engine pointer used by real-time audio callbacks.
     /// @param engineHandle Valid opaque pointer returned by `kilocw_create`.
     func attach(engineHandle: OpaquePointer) {
         self.engineHandle = engineHandle
     }
 
-    /// @brief Registers CoreAudio listeners for USB plug/unplug, default input changes, and 3.5mm jack state changes.
-    /// @param onChange Main-queue callback triggered whenever available devices, default input, or jack state changes.
+    /// @brief Registers CoreAudio listeners for USB plug/unplug, default input switches, and 3.5mm jack changes.
+    /// @param onChange Main-queue callback fired when device topology or jack state changes.
     func startDeviceChangeMonitoring(onChange: @escaping () -> Void) {
-        // Clear any previously installed listener blocks before re-subscribing.
         stopDeviceChangeMonitoring()
 
-        // Listener 1: System hardware device list changes (USB interface attach/detach).
         let devicesBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             DispatchQueue.main.async {
-                // Rebind per-device built-in data source listeners in case device IDs changed.
+                // Rebind built-in data source listeners in case device IDs changed.
                 self?.rebindBuiltInDataSourceListeners(onChange: onChange)
                 onChange()
             }
@@ -229,7 +222,6 @@ final class CoreAudioManager {
             deviceListListener = devicesBlock
         }
 
-        // Listener 2: System default input device switches (e.g., macOS Sound Settings change).
         let defInBlock: AudioObjectPropertyListenerBlock = { _, _ in
             DispatchQueue.main.async {
                 onChange()
@@ -249,14 +241,12 @@ final class CoreAudioManager {
             defaultInputListener = defInBlock
         }
 
-        // Listener 3: Built-in input data source selectors (detects 3.5mm TRRS plug/unplug on Intel/Apple Silicon).
         rebindBuiltInDataSourceListeners(onChange: onChange)
     }
 
-    /// @brief Tears down and re-attaches `kAudioDevicePropertyDataSource` listeners on all built-in input devices.
+    /// @brief Re-attaches `kAudioDevicePropertyDataSource` listeners on built-in input devices.
     /// @param onChange Main-queue callback invoked when a built-in jack switches between `'imic'` and `'emic'`/`'line'`.
     private func rebindBuiltInDataSourceListeners(onChange: @escaping () -> Void) {
-        // Clear previous per-device data source listeners before enumerating current built-in devices.
         var dsAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDataSource,
             mScope: kAudioDevicePropertyScopeInput,
@@ -267,7 +257,7 @@ final class CoreAudioManager {
         }
         dataSourceListeners.removeAll()
 
-        // Attach to built-in input devices so 3.5mm TRRS jack insertion/removal triggers instant update.
+        // Watch built-in inputs so 3.5mm TRRS jack insertion/removal triggers an immediate update.
         for dev in Self.listInputDevices() where dev.sourceClass == .builtInTrrs {
             if AudioObjectHasProperty(dev.deviceID, &dsAddr) {
                 let block: AudioObjectPropertyListenerBlock = { _, _ in
@@ -324,7 +314,6 @@ final class CoreAudioManager {
             mElement: kAudioObjectPropertyElementMain
         )
 
-        // Step 1: Query total byte size of the system AudioDeviceID array.
         var dataSize: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(
             AudioObjectID(kAudioObjectSystemObject),
@@ -336,7 +325,6 @@ final class CoreAudioManager {
             return []
         }
 
-        // Step 2: Fetch all CoreAudio AudioDeviceIDs currently registered with the HAL.
         let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
         var deviceIDs = [AudioDeviceID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(
@@ -350,7 +338,6 @@ final class CoreAudioManager {
             return []
         }
 
-        // Step 3: Filter to devices with >0 input channels and extract display/routing properties.
         var results: [AudioInputDevice] = []
         for devID in deviceIDs {
             var streamAddr = AudioObjectPropertyAddress(
@@ -364,7 +351,7 @@ final class CoreAudioManager {
                 continue
             }
 
-            // Allocate a raw buffer large enough for the variable-length AudioBufferList struct.
+            // Variable-length AudioBufferList requires a raw allocation matching streamSize.
             let rawPtr = UnsafeMutableRawPointer.allocate(
                 byteCount: Int(streamSize),
                 alignment: MemoryLayout<AudioBufferList>.alignment
@@ -378,7 +365,6 @@ final class CoreAudioManager {
             let inputChannels = buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
             if inputChannels == 0 { continue }
 
-            // Query device metadata, transport type, and active built-in data source FourCC.
             let rawName = getStringProperty(deviceID: devID, selector: kAudioObjectPropertyName) ?? "Audio Input \(devID)"
             let uid = getStringProperty(deviceID: devID, selector: kAudioDevicePropertyDeviceUID) ?? "\(devID)"
             let sr = getNominalSampleRate(deviceID: devID) ?? 48000.0
@@ -386,7 +372,7 @@ final class CoreAudioManager {
             let dataSource = getInputDataSource(deviceID: devID)
             let sourceClass = classifySource(name: rawName, uid: uid, transport: transport)
 
-            // Distinguish Priority 4 (3.5mm external line-in / headset jack) from Priority 5 (internal laptop mic).
+            // Distinguish P4 (3.5mm external line-in / headset jack) from P5 (internal laptop mic).
             let lower = rawName.lowercased()
             let isExternalJack: Bool = {
                 if sourceClass != .builtInTrrs { return false }
@@ -399,7 +385,7 @@ final class CoreAudioManager {
 
             let isInternalMic: Bool = (sourceClass == .builtInTrrs) && !isExternalJack
 
-            // Show clear label if Intel Mac switches the built-in device's data source to 3.5mm jack.
+            // Tag Intel Mac built-in inputs when their data source switches to the 3.5mm jack.
             let displayName: String
             if isExternalJack && !lower.contains("external") && !lower.contains("line") {
                 displayName = "\(rawName) (3.5mm Line-In)"
@@ -460,14 +446,14 @@ final class CoreAudioManager {
         let lowerName = name.lowercased()
         let lowerUid = uid.lowercased()
 
-        // Priority 1: Proprietary KiloCW USB Keyer Hub (name match or VID 0x1209 / PID 0x4B43 in UID).
+        // P1: KiloCW USB Keyer Hub (VID 0x1209 / PID 0x4B43).
         if lowerName.contains("kilocw") || lowerUid.contains("kilocw") ||
             lowerName.contains("kd8ufz") ||
             (lowerUid.contains("1209") && lowerUid.contains("4b43")) {
             return .kiloCwHardware
         }
 
-        // Priority 2: Supported 3rd-Party Keyer / Radio Interfaces (Digirig, Signalink, WinKeyer, Rig CODECs).
+        // P2: 3rd-party radio/keyer interfaces.
         if lowerName.contains("digirig") ||
             lowerName.contains("signalink") ||
             lowerName.contains("winkeyer") ||
@@ -479,12 +465,12 @@ final class CoreAudioManager {
             return .thirdPartyRadio
         }
 
-        // Priority 3: Generic USB Audio Device.
+        // P3: Generic USB audio.
         if transport == kAudioDeviceTransportTypeUSB || lowerName.contains("usb") {
             return .usbRigAudio
         }
 
-        // Priority 4/5: Built-in 3.5mm TRRS Line-In or Internal Microphone.
+        // P4/P5: Built-in 3.5mm TRRS or internal mic.
         if transport == kAudioDeviceTransportTypeBuiltIn {
             return .builtInTrrs
         }
@@ -539,10 +525,10 @@ final class CoreAudioManager {
         return transport
     }
 
-    /// @brief Fetches a `CFString` property from a CoreAudio device object and bridges it safely to Swift `String`.
+    /// @brief Reads a `CFString` property from a CoreAudio device and bridges it to `String`.
     /// @param deviceID Target CoreAudio device ID.
-    /// @param selector CoreAudio property selector (e.g., `kAudioObjectPropertyName` or `kAudioDevicePropertyDeviceUID`).
-    /// @return Bridged `String` value, or `nil` if the query fails.
+    /// @param selector Property selector (e.g. `kAudioObjectPropertyName` or `kAudioDevicePropertyDeviceUID`).
+    /// @return Bridged `String`, or `nil` on error.
     private static func getStringProperty(deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) -> String? {
         var addr = AudioObjectPropertyAddress(
             mSelector: selector,
@@ -632,7 +618,7 @@ final class CoreAudioManager {
         return started
     }
 
-    /// @brief Halts `outputEngine` and detaches the `AVAudioSourceNode` render callback safely.
+    /// @brief Stops `outputEngine` and detaches the `AVAudioSourceNode`.
     func stopOutput() {
         guard outputRunning else { return }
         _ = KiloCWTryCatchObjC({
@@ -669,7 +655,7 @@ final class CoreAudioManager {
             )
         )
 
-        // Pull captured samples from AUHAL Bus 1 (input element).
+        // Bus 1 is the AUHAL input element.
         let status = AudioUnitRender(
             ctx.audioUnit,
             ioActionFlags,
@@ -680,7 +666,6 @@ final class CoreAudioManager {
         )
         guard status == noErr else { return status }
 
-        // Downmix interleaved Float32 channels to mono Float and feed C++ DSP + monitor ring buffer.
         if chCount <= 1 {
             kilocw_process_rx_audio(ctx.engineHandle, ctx.interleavedBuffer, frames)
         } else {
@@ -729,7 +714,6 @@ final class CoreAudioManager {
             ))
         }
 
-        // Reject early if macOS microphone permission was explicitly denied/restricted.
         let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         if authStatus == .denied || authStatus == .restricted {
             return .failure(NSError(
@@ -739,7 +723,6 @@ final class CoreAudioManager {
             ))
         }
 
-        // Resolve target AudioDeviceID (falling back to macOS system default input when 0).
         let targetDeviceID: AudioDeviceID = (deviceID != 0) ? deviceID : Self.defaultInputDeviceID()
         guard targetDeviceID != 0 else {
             return .failure(NSError(
@@ -749,7 +732,6 @@ final class CoreAudioManager {
             ))
         }
 
-        // Step 1: Locate and instantiate the Apple AUHAL AudioComponentInstance.
         var compDesc = AudioComponentDescription(
             componentType: kAudioUnitType_Output,
             componentSubType: kAudioUnitSubType_HALOutput,
@@ -778,7 +760,7 @@ final class CoreAudioManager {
             }
         }
 
-        // Step 2: Enable input on Bus 1 (kAudioUnitScope_Input, element 1) and disable output on Bus 0 (kAudioUnitScope_Output, element 0).
+        // AUHAL requires enabling input on Bus 1 and explicitly disabling output on Bus 0.
         var enableInput: UInt32 = 1
         status = AudioUnitSetProperty(
             unit,
@@ -805,7 +787,6 @@ final class CoreAudioManager {
             return .failure(Self.makeCoreAudioError("Failed to disable AUHAL output on Bus 0", status: status))
         }
 
-        // Step 3: Bind the target CoreAudio AudioDeviceID onto the AUHAL.
         var devID = targetDeviceID
         status = AudioUnitSetProperty(
             unit,
@@ -819,7 +800,6 @@ final class CoreAudioManager {
             return .failure(Self.makeCoreAudioError("Failed to set AUHAL CurrentDevice \(targetDeviceID)", status: status))
         }
 
-        // Step 4: Read native hardware stream format on Bus 1 Input scope (mSampleRate & mChannelsPerFrame).
         var hwFormat = AudioStreamBasicDescription()
         var asbdSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         status = AudioUnitGetProperty(
@@ -841,7 +821,7 @@ final class CoreAudioManager {
             ))
         }
 
-        // Step 5: Configure 32-bit Float PCM on Bus 1 Output scope matching exact hardware sample rate & channel count.
+        // Client format goes on Bus 1 Output scope and must match hardware rate and channel count.
         let sampleRate = hwFormat.mSampleRate
         let chCount = hwFormat.mChannelsPerFrame
         let bytesPerSample = UInt32(MemoryLayout<Float>.size)
@@ -868,7 +848,6 @@ final class CoreAudioManager {
             return .failure(Self.makeCoreAudioError("Failed to set AUHAL 32-bit Float PCM client format", status: status))
         }
 
-        // Query AUHAL maximum frames per slice so pre-allocated scratch buffers cover all driver buffer sizes.
         var maxFrames: UInt32 = 4096
         var maxFramesSize = UInt32(MemoryLayout<UInt32>.size)
         _ = AudioUnitGetProperty(
@@ -880,10 +859,9 @@ final class CoreAudioManager {
             &maxFramesSize
         )
 
-        // Update C++ DSP engine with the exact hardware sample rate before starting capture callbacks.
+        // Sync the DSP sample rate before AUHAL callbacks start firing.
         kilocw_set_sample_rate(handle, Int32(sampleRate.rounded()))
 
-        // Step 6: Allocate real-time callback context and register kAudioOutputUnitProperty_SetInputCallback.
         let ctx = AUHALInputContext(
             audioUnit: unit,
             engineHandle: handle,
@@ -910,7 +888,6 @@ final class CoreAudioManager {
             return .failure(Self.makeCoreAudioError("Failed to register AUHAL input callback", status: status))
         }
 
-        // Step 7: Initialize and start the standalone AUHAL input unit.
         status = AudioUnitInitialize(unit)
         guard status == noErr else {
             var emptyCb = AURenderCallbackStruct(inputProc: nil, inputProcRefCon: nil)
@@ -935,8 +912,7 @@ final class CoreAudioManager {
         return .success(sampleRate)
     }
 
-    /// @brief Cleanly stops, uninitializes, and disposes the standalone CoreAudio `AUHAL` input unit
-    ///        before releasing its callback context buffers.
+    /// @brief Stops, uninitializes, and disposes the AUHAL input unit, then frees its callback context.
     func stopInput() {
         if let unit = inputAudioUnit {
             _ = AudioOutputUnitStop(unit)

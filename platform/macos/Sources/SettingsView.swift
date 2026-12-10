@@ -2,18 +2,18 @@
 // @file: platform/macos/Sources/SettingsView.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-07
-// @description: Modal SwiftUI Settings sheet (Cmd+,) providing five tabs for Audio & Waterfall, Keyer Hardware, Operator/Station & ADIF, CW ProSigns Manager, and OrdnanceOS Team Sync.
+// @description: Modal Settings sheet (Cmd+,) with tabs for Audio, Keyer, Station/ADIF, ProSigns, and OrdnanceOS.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import SwiftUI
 
-/// @brief Minimal high-contrast modal Settings sheet (`Cmd+,`) with 5 focused configuration tabs:
-///        1. Audio & Waterfall (sidetone pitch with N/n->9 entry, squelch, waterfall palette)
-///        2. Keyer Hardware (detected profile, Presence Gate lockout, simulation, TX WPM & Farnsworth)
-///        3. Operator / Station & ADIF (full ADIF 3.1.4 station profile auto-populate + logbook path)
-///        4. ProSigns (standard & custom CW ProSigns with End-of-Turn chat bubble control)
-///        5. OrdnanceOS Team (mesh/node sync scaffold + GitHub/Email bug reporting)
+/// @brief Modal Settings sheet (`Cmd+,`) with 5 configuration tabs:
+///        1. Audio & Waterfall (sidetone pitch with N/n->9 entry, squelch, palette)
+///        2. Keyer Hardware (profile, Presence Gate, simulator, WPM & Farnsworth, ESP32-S3 NVS)
+///        3. Station & ADIF (ADIF 3.1.4 station profile and logbook path)
+///        4. ProSigns (standard & custom CW ProSigns with turn-end control)
+///        5. OrdnanceOS (team/node sync scaffold and bug reporting)
 struct SettingsView: View {
     // MARK: - View State & Constants
 
@@ -35,7 +35,6 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sheet Title Bar
             HStack {
                 Text("KiloCW SETTINGS")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
@@ -57,7 +56,6 @@ struct SettingsView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            // 5-Tab Preferences Container
             TabView(selection: $selectedTab) {
                 // Tab 0: Audio & Waterfall
                 Form {

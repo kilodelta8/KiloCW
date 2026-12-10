@@ -2,14 +2,14 @@
 // @file: platform/macos/Sources/ObjCExceptionCatcher.m
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Implementation of Objective-C NSException guard for macOS CoreAudio/AVAudioEngine calls
+// @description: Implementation of the Objective-C NSException guard for CoreAudio/AVAudioEngine calls.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 #import "ObjCExceptionCatcher.h"
 
-/// @brief Executes @p block inside `@try/@catch (NSException *)`, converting any thrown
-///        Objective-C exception (name, reason, call stack) into a structured `NSError`.
+/// @brief Runs @p block inside `@try/@catch (NSException *)` and packs any caught
+///        exception (name, reason, top 12 stack frames) into @p outError.
 BOOL KiloCWTryCatchObjC(void (NS_NOESCAPE ^block)(void), NSError * _Nullable * _Nullable outError) {
     @try {
         if (block != nil) {

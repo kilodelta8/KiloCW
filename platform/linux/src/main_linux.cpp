@@ -47,7 +47,7 @@
 
 namespace {
 
-/// Process-wide termination flag cleared by POSIX SIGINT/SIGTERM signal handlers in CLI mode.
+/// Cleared by SIGINT/SIGTERM handlers in CLI mode.
 std::atomic<bool> g_running{true};
 
 /// @brief Async-signal-safe POSIX signal handler for SIGINT and SIGTERM.
@@ -55,7 +55,7 @@ void handle_sigint(int) {
     g_running.store(false);
 }
 
-/// @brief Standard amateur radio CW cut-number sanitizer converting `N`/`n` -> `9` in numeric inputs.
+/// @brief Converts CW cut-number 'N'/'n' to '9' and strips non-numeric characters.
 [[maybe_unused]] std::string sanitize_cut_number(const std::string& raw, bool allow_decimal, size_t max_len = 16) {
     std::string out;
     bool saw_dot = false;
@@ -75,7 +75,7 @@ void handle_sigint(int) {
     return out;
 }
 
-/// @brief Prints CLI usage instructions and available command-line flags to stdout.
+/// @brief Prints CLI usage and flags to stdout.
 void print_usage(const char* argv0) {
     std::cout << "KiloCW v" << kilocw::kVersionString << " Linux Native Host (GTK4 Desktop GUI + CLI Mode)\n"
               << "Usage: " << argv0 << " [options]\n"
@@ -104,9 +104,8 @@ struct LaunchOptions {
     std::string keyer_profile = "kilocw_native";
 };
 
-/// @brief Detects whether Shift, Alt, or Super modifier key is currently held down at startup.
-/// @details Supports X11 (`XQueryKeymap`) and GDK4 seat keyboard state so holding Shift/Alt while clicking
-///          the KiloCW desktop icon launches KiloCW directly in terminal CLI mode.
+/// @brief Checks whether Shift, Alt, or Super is held at startup.
+/// @details Probes X11 (XQueryKeymap) and GDK4 keyboard state so holding Shift/Alt on the launcher opens CLI mode.
 bool is_secret_cli_modifier_held() {
 #if defined(KILOCW_HAS_X11)
     if (Display* dpy = XOpenDisplay(nullptr)) {
@@ -145,7 +144,7 @@ bool is_secret_cli_modifier_held() {
     return false;
 }
 
-/// @brief Spawns a Linux terminal emulator running `self_exe --cli` when invoked from desktop launcher with Shift/Alt held.
+/// @brief Spawns a terminal emulator running `self_exe --cli` when launched with Shift/Alt held.
 bool spawn_terminal_cli(const std::string& self_exe) {
 #if !defined(_WIN32)
     const char* terms[][4] = {
@@ -272,7 +271,7 @@ struct LinuxUserSettings {
     }
 };
 
-/// @brief Runs the lightweight Linux terminal CLI / TUI decoder & keyer host loop.
+/// @brief Runs the Linux terminal CLI decoder and keyer host loop.
 int run_cli_mode(const LaunchOptions& opt) {
     std::unique_ptr<kilocw::hal::AudioHAL> audio;
     if (opt.backend == "alsa") {
@@ -397,7 +396,7 @@ int run_cli_mode(const LaunchOptions& opt) {
 
 #if defined(KILOCW_HAS_GTK4)
 
-/// @brief Complete native Linux GTK4 + Cairo 3-pane desktop application state.
+/// @brief GTK4 + Cairo 3-pane desktop GUI state.
 struct GtkAppState {
     LaunchOptions opt;
     kilocw::KiloCWEngine engine{kilocw::kDefaultSampleRate};
@@ -406,7 +405,7 @@ struct GtkAppState {
     std::vector<kilocw::hal::AudioDeviceInfo> audio_devices;
     std::vector<kilocw::linux_hal::SerialPortInfo> serial_ports;
 
-    // Waterfall Cairo backing RGB pixel buffer (256 x 180)
+    // Cairo RGB24 waterfall backing buffer (256 x 180).
     static constexpr int kWfW = static_cast<int>(kilocw::kWaterfallBins);
     static constexpr int kWfH = 180;
     std::vector<uint32_t> wf_pixels;
@@ -417,7 +416,6 @@ struct GtkAppState {
     bool qsl_visible = true;
     size_t last_chat_hash = 0;
 
-    // Primary GTK4 widgets
     GtkWidget* window = nullptr;
     GtkWidget* combo_audio = nullptr;
     GtkWidget* btn_audio = nullptr;
@@ -436,14 +434,14 @@ struct GtkAppState {
     GtkWidget* chat_box = nullptr;
     GtkWidget* chat_scroll = nullptr;
 
-    // Permanent bottom TX entry bar widgets (grayed out when no keyer connected)
+    // Bottom TX bar (insensitive until a keyer is connected).
     GtkWidget* tx_bar = nullptr;
     GtkWidget* chk_sait = nullptr;
     GtkWidget* entry_tx = nullptr;
     GtkWidget* btn_tx_send = nullptr;
     GtkWidget* btn_tx_abort = nullptr;
 
-    // Right-hand collapsible QSL / ADIF 3.1.4 logger widgets
+    // Collapsible QSL / ADIF logger pane.
     GtkWidget* qsl_pane = nullptr;
     GtkWidget* entry_freq = nullptr;
     GtkWidget* lbl_band = nullptr;
@@ -585,7 +583,7 @@ struct GtkAppState {
     }
 };
 
-/// @brief Cairo draw callback for the 200-1,200 Hz GPU/Cairo scrolling waterfall + click-to-lock reticle + HUD.
+/// @brief Cairo draw callback for the 200-1200 Hz waterfall, lock reticle, and HUD.
 void on_draw_waterfall(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer user_data) {
     auto* st = static_cast<GtkAppState*>(user_data);
     if (!st || w <= 0 || h <= 0) return;
@@ -600,7 +598,7 @@ void on_draw_waterfall(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer user
     cairo_restore(cr);
     cairo_surface_destroy(surf);
 
-    // Draw amber lock reticle
+    // Lock frequency reticle.
     const double span = kilocw::kWaterfallMaxHz - kilocw::kWaterfallMinHz;
     const double lx = ((st->lock_hz - kilocw::kWaterfallMinHz) / span) * w;
     cairo_set_source_rgba(cr, 1.0, 0.72, 0.14, 0.92);
@@ -609,7 +607,6 @@ void on_draw_waterfall(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer user
     cairo_line_to(cr, lx, h);
     cairo_stroke(cr);
 
-    // Frequency scale ticks (200..1200 Hz) & live telemetry HUD
     const auto tel = st->engine.telemetry();
     cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 11.0);
@@ -630,7 +627,7 @@ void on_draw_waterfall(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer user
     cairo_show_text(cr, hud);
 }
 
-/// @brief Cairo draw callback for the single tall vertical incoming audio level strip docked right of the waterfall.
+/// @brief Cairo draw callback for the vertical incoming audio level strip.
 void on_draw_level_strip(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer user_data) {
     auto* st = static_cast<GtkAppState*>(user_data);
     if (!st || w <= 0 || h <= 0) return;
@@ -671,7 +668,7 @@ void on_draw_level_strip(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer us
     }
 }
 
-/// @brief Smart RST key-press controller handling N/n -> 9 cut-number conversion, digit-by-digit auto-selection, and auto-tabbing.
+/// @brief Smart RST key handler: maps N/n -> 9, advances digit selection, and auto-tabs.
 gboolean on_smart_rst_key(GtkEventControllerKey*, guint keyval, guint, GdkModifierType, gpointer user_data) {
     auto* pair = static_cast<std::pair<GtkAppState*, bool>*>(user_data);
     GtkAppState* st = pair->first;
@@ -720,7 +717,7 @@ gboolean on_smart_rst_key(GtkEventControllerKey*, guint keyval, guint, GdkModifi
     return TRUE;
 }
 
-/// @brief Opens the modal GTK4 Settings dialog with Operator/Station Info and ProSigns tabs.
+/// @brief Opens the modal GTK4 Settings dialog (Station, ProSigns, Keyer Hub).
 void open_gtk_settings_dialog(GtkAppState* st) {
     GtkWidget* dlg = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(dlg), "KiloCW Settings — Operator Info & ProSigns");
@@ -846,7 +843,6 @@ void open_gtk_settings_dialog(GtkAppState* st) {
                               : "No KiloCW Keyer Hub connected — connect USB keyer first.");
     }), hctx, +[](gpointer p, GClosure*) { delete static_cast<HubCtx*>(p); }, G_CONNECT_DEFAULT);
 
-    // Save & Close button
     GtkWidget* btn_save = gtk_button_new_with_label("Save Settings");
     gtk_box_append(GTK_BOX(root), btn_save);
 
@@ -868,7 +864,6 @@ void open_gtk_settings_dialog(GtkAppState* st) {
         sp.my_cq_zone = sanitize_cut_number(gtk_editable_get_text(GTK_EDITABLE(c->e_cq)), false, 2);
         sp.my_itu_zone = sanitize_cut_number(gtk_editable_get_text(GTK_EDITABLE(c->e_itu)), false, 2);
 
-        // Parse End-of-Turn ProSign CSV
         std::vector<std::string> eot_list;
         std::stringstream ss(gtk_editable_get_text(GTK_EDITABLE(c->e_eot)));
         std::string tok;
@@ -896,7 +891,7 @@ void open_gtk_settings_dialog(GtkAppState* st) {
     gtk_window_present(GTK_WINDOW(dlg));
 }
 
-/// @brief 60 Hz GTK4 timeout callback draining waterfall rows, refreshing level strip & multi-line chat bubbles.
+/// @brief 60 Hz poll callback updating the waterfall, level strip, and chat view.
 gboolean on_gtk_poll_timer(gpointer user_data) {
     auto* st = static_cast<GtkAppState*>(user_data);
     const auto rows = st->engine.drain_waterfall_rows();
@@ -923,7 +918,7 @@ gboolean on_gtk_poll_timer(gpointer user_data) {
     return G_SOURCE_CONTINUE;
 }
 
-/// @brief Builds and presents the full native Linux GTK4 + Cairo 3-pane desktop GUI.
+/// @brief Builds and runs the GTK4 desktop GUI.
 int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
     auto state = std::make_unique<GtkAppState>();
     state->opt = opt;
@@ -947,7 +942,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
     g_signal_connect(app, "activate", G_CALLBACK(+[](GtkApplication* gapp, gpointer user_data) {
         auto* st = static_cast<GtkAppState*>(user_data);
 
-        // Apply KiloCW dark high-contrast CSS stylesheet
         GtkCssProvider* css = gtk_css_provider_new();
         gtk_css_provider_load_from_string(css,
             "window { background-color: #0b0f17; color: #e2ecf8; }"
@@ -973,7 +967,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         gtk_window_set_child(GTK_WINDOW(st->window), root);
 
-        // 1. Top Audio & Keyer Control Bar (NO duplicate horizontal audio level meter!)
+        // Top control bar (level meter sits beside the waterfall, not here).
         GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         gtk_widget_add_css_class(top, "topbar");
         gtk_box_append(GTK_BOX(root), top);
@@ -1008,7 +1002,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_drop_down_set_selected(GTK_DROP_DOWN(st->combo_pitch), 6);
         gtk_box_append(GTK_BOX(top), st->combo_pitch);
 
-        // Fixed-shape SNAP button (48x28, never stretches vertically regardless of window size)
+        // Keep SNAP fixed at 48x28 so toolbar height changes do not stretch it.
         st->btn_snap = gtk_button_new_with_label("SNAP");
         gtk_widget_add_css_class(st->btn_snap, "snap-btn");
         gtk_widget_set_size_request(st->btn_snap, 48, 28);
@@ -1041,7 +1035,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         GtkWidget* btn_settings = gtk_button_new_with_label("Settings");
         gtk_box_append(GTK_BOX(top), btn_settings);
 
-        // 2. Main 3-Pane Content Split (Left: Waterfall + Right Level Strip + Chat + Permanent TX | Right: Collapsible QSL)
+        // Main split: waterfall/chat/TX on left, collapsible QSL pane on right.
         GtkWidget* main_h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         gtk_widget_set_vexpand(main_h, TRUE);
         gtk_box_append(GTK_BOX(root), main_h);
@@ -1050,7 +1044,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_widget_set_hexpand(left_v, TRUE);
         gtk_box_append(GTK_BOX(main_h), left_v);
 
-        // Waterfall + Single Unified Vertical Incoming Audio Level Strip docked on the RIGHT
         GtkWidget* wf_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
         gtk_widget_set_size_request(wf_row, -1, 196);
         gtk_box_append(GTK_BOX(left_v), wf_row);
@@ -1067,7 +1060,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(st->level_area), on_draw_level_strip, st, nullptr);
         gtk_box_append(GTK_BOX(wf_row), st->level_area);
 
-        // Waterfall click-to-lock + scroll-wheel +/- 5 Hz tuning
         GtkGesture* click = gtk_gesture_click_new();
         g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double x, double, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
@@ -1088,7 +1080,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         }), st);
         gtk_widget_add_controller(st->wf_area, scroll);
 
-        // Multi-Line Turn-Based RX/TX Chat-Room Stream
         st->chat_scroll = gtk_scrolled_window_new();
         gtk_widget_set_vexpand(st->chat_scroll, TRUE);
         gtk_widget_set_hexpand(st->chat_scroll, TRUE);
@@ -1100,7 +1091,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(st->chat_scroll), st->chat_box);
         gtk_box_append(GTK_BOX(left_v), st->chat_scroll);
 
-        // Permanent Bottom TX Entry Bar (always visible; grayed out when no USB keyer connected)
+        // Bottom TX bar stays visible but insensitive without a connected keyer.
         st->tx_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         gtk_widget_add_css_class(st->tx_bar, "tx-bar");
         gtk_box_append(GTK_BOX(left_v), st->tx_bar);
@@ -1119,7 +1110,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_box_append(GTK_BOX(st->tx_bar), st->btn_tx_abort);
         st->update_tx_bar_sensitivity();
 
-        // 3. Right-Hand Collapsible QSL / ADIF 3.1.4 Logger Pane
+        // Collapsible QSL / ADIF logger pane.
         st->qsl_pane = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
         gtk_widget_add_css_class(st->qsl_pane, "qsl-pane");
         gtk_widget_set_size_request(st->qsl_pane, 295, -1);
@@ -1154,7 +1145,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_box_append(GTK_BOX(rst_row), st->entry_rst_sent);
         gtk_box_append(GTK_BOX(st->qsl_pane), rst_row);
 
-        // Attach Smart RST digit-by-digit auto-selection, N/n->9 cut numbers & auto-tabbing
         auto* rcvd_pair = new std::pair<GtkAppState*, bool>(st, true);
         auto* sent_pair = new std::pair<GtkAppState*, bool>(st, false);
         GtkEventController* k_rcvd = gtk_event_controller_key_new();
@@ -1182,7 +1172,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_label_set_xalign(GTK_LABEL(st->lbl_status), 0.0f);
         gtk_box_append(GTK_BOX(root), st->lbl_status);
 
-        // Wire interactive GTK4 callbacks
         g_signal_connect(st->btn_snap, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             static constexpr float kPresets[] = {200, 300, 400, 500, 600, 650, 700, 750};
@@ -1272,7 +1261,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         g_signal_connect(btn_log, "clicked", G_CALLBACK(log_qso_cb), st);
         g_signal_connect(st->entry_notes, "activate", G_CALLBACK(log_qso_cb), st);
 
-        // Global keyboard shortcuts (Ctrl+I focuses permanent TX bar, Ctrl+L toggles QSL, Ctrl+, opens Settings, Esc aborts)
+        // Global shortcuts: Ctrl+I (TX), Ctrl+L (QSL), Ctrl+, (Settings), Esc (abort TX).
         GtkEventController* win_keys = gtk_event_controller_key_new();
         g_signal_connect(win_keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType mod, gpointer data) -> gboolean {
             auto* s = static_cast<GtkAppState*>(data);
@@ -1299,7 +1288,6 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         }), st);
         gtk_widget_add_controller(st->window, win_keys);
 
-        // Auto-start audio output & input streams immediately
         (void)st->audio->start_output(kilocw::kDefaultSampleRate, [st](float* buf, size_t n, int sr) {
             st->engine.render_tx_audio(buf, n, sr);
         });
@@ -1312,7 +1300,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_window_present(GTK_WINDOW(st->window));
     }), state.get());
 
-    // Pass clean argv[0] to GtkApplication so custom KiloCW CLI flags do not trigger GApplication option errors.
+    // Pass only argv[0] so GApplication does not reject KiloCW's CLI flags.
     char* gtk_argv[2] = {argv[0], nullptr};
     (void)argc;
     const int status = g_application_run(G_APPLICATION(app), 1, gtk_argv);
@@ -1329,7 +1317,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
 
 }  // namespace
 
-/// @brief Linux native host entry point supporting GTK4 Desktop GUI (default) and Shift/Alt / `--cli` terminal mode.
+/// @brief Linux entry point: GTK4 GUI by default, or CLI mode via --cli / Shift+Alt.
 int main(int argc, char** argv) {
     LaunchOptions opt{};
     for (int i = 1; i < argc; ++i) {
@@ -1359,8 +1347,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Secret modifier key check: holding Shift or Alt/Super while clicking the desktop icon
-    // opens KiloCW directly in a terminal running CLI mode.
+    // Holding Shift/Alt/Super on a desktop launcher opens CLI mode (spawning a terminal if no TTY).
     if (!opt.force_cli && is_secret_cli_modifier_held()) {
 #if !defined(_WIN32)
         if (!::isatty(STDIN_FILENO)) {

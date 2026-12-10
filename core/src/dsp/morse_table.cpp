@@ -99,17 +99,14 @@ constexpr std::array<MorseEntry, 60> kTable = {{
 /// @param pattern Sequence of `'.'` and `'-'` elements.
 /// @return Decoded character/prosign string, empty string if @p pattern is empty, or `"?"` for unrecognized patterns.
 std::string MorseTable::decode(std::string_view pattern) {
-    // Empty pattern carries no symbol and emits nothing.
     if (pattern.empty()) {
         return {};
     }
-    // Linear scan over the 60-entry constexpr table is cache-resident and executes in a few dozen nanoseconds.
     for (const auto& entry : kTable) {
         if (pattern == entry.pattern) {
             return entry.text;
         }
     }
-    // Emit standard '?' placeholder when a corrupted or non-standard sequence is received.
     return "?";
 }
 
@@ -117,14 +114,13 @@ std::string MorseTable::decode(std::string_view pattern) {
 /// @param ch Input ASCII character to encode.
 /// @return Non-owning view of the static Morse pattern (e.g. `".-"` for `'a'`/`'A'`), or empty view if unsupported/space.
 std::string_view MorseTable::encode(char ch) {
-    // Convert via unsigned char to avoid signed-char UB in std::toupper.
     const unsigned char uch = static_cast<unsigned char>(ch);
     const char upper = static_cast<char>(std::toupper(uch));
-    // NUL and space have no mark pattern (spaces are handled as 7-dit word gaps by callers).
+    // Spaces have no mark pattern; callers emit 7-dit word gaps directly.
     if (upper == '\0' || upper == ' ') {
         return {};
     }
-    // Match against encodable entries (decode-only prosigns have key == '\0' and cannot match).
+    // Decode-only prosigns have key == '\0' so they cannot collide here.
     for (const auto& entry : kTable) {
         if (entry.key == upper) {
             return entry.pattern;

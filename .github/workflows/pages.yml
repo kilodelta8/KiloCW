@@ -1,0 +1,77 @@
+#---------------------------------------------
+# @file: .github/workflows/pages.yml
+# @author: John S. Durham (KD8UFZ)
+# @date: 2026-12-10
+# @description: GitHub Actions workflow building Doxygen API documentation and deploying the KiloCW landing site and API reference to GitHub Pages.
+# @license: SPDX-License-Identifier: GPL-3.0-or-later
+#---------------------------------------------
+
+name: Deploy Docs & API Reference (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Doxygen API & Site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Doxygen and Graphviz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y doxygen graphviz
+
+      - name: Generate Doxygen HTML API Reference
+        run: doxygen Doxyfile
+
+      - name: Stage GitHub Pages Site (_site)
+        run: |
+          rm -rf _site
+          mkdir -p _site/api _site/assets
+
+          # Stage the dark-theme landing page and referenced brand/screenshot assets
+          cp docs/index.html _site/index.html
+          cp assets/icon.png _site/assets/icon.png
+          cp assets/icon.svg _site/assets/icon.svg
+          cp assets/MainScreen_TestActivity001.png _site/assets/MainScreen_TestActivity001.png
+
+          # Place generated Doxygen HTML under _site/api/
+          cp -R docs/doxygen/html/. _site/api/
+
+          # Keep GitHub Pages from ignoring Doxygen's underscore-prefixed files
+          touch _site/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

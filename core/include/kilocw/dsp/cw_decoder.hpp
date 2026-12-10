@@ -113,7 +113,7 @@ private:
     /// @brief Duration of one incoming envelope frame in milliseconds.
     float frame_ms_ = 4.0f;
     /// @brief Minimum SNR in dB above noise floor required to gate key-down detection.
-    float squelch_db_ = 6.5f;  // minimum SNR above noise floor to gate key-down
+    float squelch_db_ = 6.5f;
     /// @brief Linear amplitude ratio equivalent of `squelch_db_` (`10^(squelch_db_ / 20)`).
     float squelch_ratio_ = 2.113f;
 
@@ -144,7 +144,7 @@ private:
     /// @brief Number of 20 ms buckets in the rolling percentile AGC history ring.
     static constexpr size_t kHistoryBuckets = 160;
     /// @brief Number of 4 ms envelope frames averaged into each 20 ms history bucket.
-    static constexpr size_t kFramesPerBucket = 5;  // 5 * 4 ms = 20 ms
+    static constexpr size_t kFramesPerBucket = 5;
     /// @brief Circular buffer storing 20 ms averaged envelope buckets.
     std::vector<float> env_ring_;
     /// @brief Next write index in `env_ring_`.
@@ -172,7 +172,7 @@ private:
 
     // Adaptive timing (5-45 WPM -> dit in [26.67, 240.0] ms)
     /// @brief Current adaptive dit length in milliseconds (initialized to 60 ms = 20 WPM).
-    float dit_ms_ = 60.0f;  // initial 20 WPM
+    float dit_ms_ = 60.0f;
     /// @brief Rolling queue of recent mark durations (ms) used to track sender WPM.
     std::deque<float> recent_marks_;
     /// @brief Maximum number of recent mark durations retained for WPM estimation.

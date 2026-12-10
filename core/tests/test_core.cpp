@@ -82,7 +82,6 @@ void test_fft_peak_accuracy() {
     std::vector<float> db(fft.num_bins());
     fft.compute_magnitude_db(sig.data(), db.data());
 
-    // Locate the highest-magnitude non-DC spectral bin.
     size_t max_bin = 0;
     float max_val = -200.0f;
     for (size_t i = 1; i < db.size(); ++i) {
@@ -141,11 +140,11 @@ void test_adaptive_cw_decoder_wpm(float wpm, float freq_hz, float noise_amp) {
           "Estimated WPM should track true WPM (" + std::to_string(static_cast<int>(wpm)) + ")");
 }
 
-/// @brief Ensures the adaptive squelch and debounce filters emit zero spurious characters on pure HF noise + QRN crashes.
+/// @brief Verifies that adaptive squelch and debounce emit zero spurious characters on pure HF noise + QRN crashes.
 void test_noise_and_static_rejection() {
     constexpr int sr = 48000;
     kilocw::dsp::TestSignalGenerator noise_only(sr);
-    // Zero CW signal amplitude (0.0f), pure HF band noise + impulsive static crashes.
+    // Zero CW signal amplitude, pure HF band noise + impulsive static crashes.
     noise_only.configure(sr, 700.0f, 20.0f, "CQ CQ", 0.0f, 0.15f, false, true);
 
     kilocw::dsp::RxPipeline rx(sr);
@@ -153,9 +152,9 @@ void test_noise_and_static_rejection() {
     std::string decoded;
     rx.set_text_callback([&](const std::string& s) { decoded += s; });
 
-    // Stream ~8.5 seconds (400 * 1024 samples) of pure QRN/band noise.
+    // ~8.5 seconds of pure QRN/band noise.
     std::vector<float> buf(1024);
-    for (int i = 0; i < 400; ++i) {  // ~8.5 seconds of pure noise + static crashes
+    for (int i = 0; i < 400; ++i) {
         noise_only.generate(buf.data(), buf.size());
         rx.process_samples(buf.data(), buf.size());
     }
@@ -172,9 +171,9 @@ void test_off_frequency_rejection() {
     kilocw::dsp::TestSignalGenerator gen(sr);
     gen.configure(sr, 700.0f, 20.0f, "CQ CQ DE KD8UFZ K ", 0.40f, 0.02f, false, false);
 
-    // Tune RX narrowband filter 250 Hz away from the active 700 Hz station.
+    // Tune 250 Hz away from the active 700 Hz signal.
     kilocw::dsp::RxPipeline rx(sr);
-    rx.set_lock_frequency(450.0f);  // 250 Hz away from 700 Hz signal
+    rx.set_lock_frequency(450.0f);
     std::string decoded;
     rx.set_text_callback([&](const std::string& s) { decoded += s; });
 
@@ -443,7 +442,6 @@ void test_200hz_low_pitch_and_chat_adif_notes_and_registry() {
         eng.render_tx_audio(buf.data(), buf.size(), sr);
     }
 
-    // Confirm both RX and TX bubbles were recorded in the session chat transcript.
     const auto chat = eng.chat_snapshot();
     bool has_rx = false, has_tx = false;
     for (const auto& m : chat) {
@@ -582,7 +580,6 @@ void test_self_healing_dsp_and_adif_backup_and_filters() {
         CHECK(logger.export_adif_by_date_range(date_out, "20261204", "20261206"), "Export filtered by date range");
     }
 
-    // Helper lambda reads an exported ADIF file back into memory for round-trip parsing checks.
     auto read_all = [](const std::string& p) {
         std::ifstream ifs(p);
         std::ostringstream ss;

@@ -25,17 +25,14 @@ namespace {
 /// @return Copy of @p s with all leading and trailing whitespace removed.
 */
 std::string trim(const std::string& s) {
-    // Advance start past any leading whitespace using unsigned char to avoid UB in std::isspace.
     size_t start = 0;
     while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) {
         ++start;
     }
-    // Retreat end past any trailing whitespace without crossing start.
     size_t end = s.size();
     while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) {
         --end;
     }
-    // Extract the trimmed slice.
     return s.substr(start, end - start);
 }
 
@@ -45,7 +42,6 @@ std::string trim(const std::string& s) {
 /// @return Uppercased version of @p s.
 */
 std::string to_upper(std::string s) {
-    // Transform each byte via unsigned char cast to avoid signed char UB in std::toupper.
     for (char& c : s) {
         c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     }
@@ -58,7 +54,6 @@ std::string to_upper(std::string s) {
 std::string sanitize_adif_value(const std::string& s) {
     std::string out;
     out.reserve(s.size());
-    // Replace CR/LF characters with single spaces so single-line ADIF records stay on one line.
     for (char c : s) {
         if (c == '\r' || c == '\n') {
             out.push_back(' ');
@@ -66,7 +61,6 @@ std::string sanitize_adif_value(const std::string& s) {
             out.push_back(c);
         }
     }
-    // Remove leading/trailing whitespace introduced by input or newline substitution.
     return trim(out);
 }
 
@@ -75,7 +69,6 @@ std::string sanitize_adif_value(const std::string& s) {
 /// @brief Returns the current UTC calendar date formatted per ADIF (`YYYYMMDD`).
 /// @return 8-character UTC date string suitable for `<QSO_DATE:8>`.
 std::string AdifLogger::current_utc_date() {
-    // Query system epoch clock and convert to thread-safe broken-down UTC time.
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
@@ -85,7 +78,6 @@ std::string AdifLogger::current_utc_date() {
 #else
     gmtime_r(&now, &utc);
 #endif
-    // Format zero-padded YYYYMMDD (tm_year is years since 1900; tm_mon is 0-based).
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%04d%02d%02d",
                   utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
@@ -95,7 +87,6 @@ std::string AdifLogger::current_utc_date() {
 /// @brief Returns the current UTC wall-clock time formatted per ADIF (`HHMMSS`).
 /// @return 6-character UTC time string suitable for `<TIME_ON:6>` / `<TIME_OFF:6>`.
 std::string AdifLogger::current_utc_time() {
-    // Query system epoch clock and convert to thread-safe broken-down UTC time.
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
 #if defined(_WIN32)
@@ -105,7 +96,6 @@ std::string AdifLogger::current_utc_time() {
 #else
     gmtime_r(&now, &utc);
 #endif
-    // Format zero-padded 24-hour HHMMSS.
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%02d%02d%02d",
                   utc.tm_hour, utc.tm_min, utc.tm_sec);
@@ -116,7 +106,7 @@ std::string AdifLogger::current_utc_time() {
 /// @param f Frequency in megahertz (MHz).
 /// @return Lowercase ADIF band designator (e.g. `"20m"`, `"70cm"`), or empty string if out of band.
 std::string AdifLogger::derive_band_from_freq_mhz(double f) {
-    // Official ADIF 3.1.4 Band Enumeration (MHz): check LF/MF, HF, VHF, and UHF amateur allocations.
+    // ADIF 3.1.4 band enumeration (MHz).
     if (f >= 0.1357 && f <= 0.1378) return "2190m";
     if (f >= 0.472 && f <= 0.479) return "630m";
     if (f >= 1.8 && f <= 2.0) return "160m";
@@ -136,7 +126,6 @@ std::string AdifLogger::derive_band_from_freq_mhz(double f) {
     if (f >= 420.0 && f <= 450.0) return "70cm";
     if (f >= 902.0 && f <= 928.0) return "33cm";
     if (f >= 1240.0 && f <= 1300.0) return "23cm";
-    // Frequency does not fall within any supported amateur allocation.
     return "";
 }
 
@@ -144,13 +133,11 @@ std::string AdifLogger::derive_band_from_freq_mhz(double f) {
 /// @param freq_mhz_str Textual frequency in MHz (e.g. `"14.035"`).
 /// @return ADIF band designator, or empty string if the input is blank, non-numeric, or out of band.
 std::string AdifLogger::derive_band_from_freq_str(const std::string& freq_mhz_str) {
-    // Reject empty or whitespace-only input before invoking std::stod.
     const std::string cleaned = trim(freq_mhz_str);
     if (cleaned.empty()) {
         return "";
     }
     try {
-        // Parse leading floating-point value and ensure at least one character was consumed.
         size_t pos = 0;
         const double val = std::stod(cleaned, &pos);
         if (pos == 0) {
@@ -158,7 +145,6 @@ std::string AdifLogger::derive_band_from_freq_str(const std::string& freq_mhz_st
         }
         return derive_band_from_freq_mhz(val);
     } catch (...) {
-        // Gracefully handle invalid_argument or out_of_range conversion exceptions.
         return "";
     }
 }
@@ -168,12 +154,11 @@ std::string AdifLogger::derive_band_from_freq_str(const std::string& freq_mhz_st
 /// @param value Raw field payload (will be sanitized to a single trimmed line).
 /// @return Formatted ADIF tag string, or empty string if sanitized @p value is empty.
 std::string AdifLogger::format_field(const std::string& tag, const std::string& value) {
-    // Sanitize newlines and trim; ADIF omits empty optional fields rather than writing length 0.
+    // ADIF omits empty optional fields rather than writing length 0.
     const std::string clean = sanitize_adif_value(value);
     if (clean.empty()) {
         return {};
     }
-    // Emit canonical <UPPER_TAG:BYTE_LEN>VALUE representation.
     std::ostringstream oss;
     oss << '<' << to_upper(tag) << ':' << clean.size() << '>' << clean;
     return oss.str();
@@ -184,8 +169,7 @@ std::string AdifLogger::format_field(const std::string& tag, const std::string& 
 /// @param value Raw potentially multi-line text.
 /// @return Formatted ADIF tag preserving LF line breaks with exact byte length, or empty if blank.
 std::string AdifLogger::format_multiline_field(const std::string& tag, const std::string& value) {
-    // ADIF 3.1.4 MultilineString (e.g. <NOTES:len>) preserves line breaks with exact byte length.
-    // Strip CR bytes so line endings are normalized to LF across platforms.
+    // Normalize CRLF -> LF so the length prefix matches on-disk bytes across platforms.
     std::string clean;
     clean.reserve(value.size());
     for (char c : value) {
@@ -193,19 +177,15 @@ std::string AdifLogger::format_multiline_field(const std::string& tag, const std
             clean.push_back(c);
         }
     }
-    // Trim leading blank lines and spaces.
     while (!clean.empty() && (clean.front() == '\n' || clean.front() == ' ')) {
         clean.erase(clean.begin());
     }
-    // Trim trailing blank lines and spaces.
     while (!clean.empty() && (clean.back() == '\n' || clean.back() == ' ')) {
         clean.pop_back();
     }
-    // Omit the field entirely if nothing remains after trimming.
     if (clean.empty()) {
         return {};
     }
-    // Emit length-prefixed ADIF tag where clean.size() matches exact byte count including '\n'.
     std::ostringstream oss;
     oss << '<' << to_upper(tag) << ':' << clean.size() << '>' << clean;
     return oss.str();
@@ -214,7 +194,6 @@ std::string AdifLogger::format_multiline_field(const std::string& tag, const std
 /// @brief Builds the standard ADIF 3.1.4 file header ending with `<EOH>`.
 /// @return Complete ADIF header block including program metadata and UTC creation timestamp.
 std::string AdifLogger::format_header() {
-    // Leading free-form preamble text is permitted by ADIF before the first header field.
     std::ostringstream oss;
     oss << "Generated by KiloCW - Amateur Radio CW Decoder, Keyer & Logger\n";
     oss << format_field("ADIF_VER", "3.1.4") << '\n';
@@ -230,7 +209,6 @@ std::string AdifLogger::format_header() {
 /// @return ADIF-formatted record string ending with `" <EOR>\n"`.
 std::string AdifLogger::format_record(const QsoRecord& rec) {
     std::vector<std::string> fields;
-    // Helper lambda formats and appends non-empty single-line ADIF tags in canonical field order.
     auto push = [&](const char* tag, const std::string& val) {
         const std::string f = format_field(tag, val);
         if (!f.empty()) {
@@ -238,7 +216,6 @@ std::string AdifLogger::format_record(const QsoRecord& rec) {
         }
     };
 
-    // Emit mandatory and optional QSO fields, supplying standard CW defaults when omitted.
     push("CALL", to_upper(rec.callsign));
     push("QSO_DATE", rec.qso_date);
     push("TIME_ON", rec.time_on);
@@ -258,13 +235,11 @@ std::string AdifLogger::format_record(const QsoRecord& rec) {
     push("MY_ITU_ZONE", rec.my_itu_zone);
     push("COMMENT", rec.comment);
 
-    // Append optional multi-line QSO chat transcript notes preserving line breaks.
     const std::string notes_field = format_multiline_field("NOTES", rec.notes);
     if (!notes_field.empty()) {
         fields.push_back(notes_field);
     }
 
-    // Join populated fields with single spaces and close the record with <EOR>.
     std::ostringstream oss;
     for (size_t i = 0; i < fields.size(); ++i) {
         if (i > 0) {
@@ -282,7 +257,7 @@ std::string AdifLogger::format_record(const QsoRecord& rec) {
 std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content) {
     std::vector<QsoRecord> result;
 
-    // Skip optional ADIF header section up to and including the case-insensitive <EOH> marker.
+    // Skip optional header up to <EOH>.
     size_t pos = 0;
     const std::string upper_all = to_upper(content);
     const size_t eoh = upper_all.find("<EOH>");
@@ -293,7 +268,6 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
     QsoRecord current{};
     bool has_fields = false;
 
-    // Scan sequentially for `<...>` tag specifiers across the body of the ADIF stream.
     while (pos < content.size()) {
         const size_t lt = content.find('<', pos);
         if (lt == std::string::npos) {
@@ -304,7 +278,6 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
             break;
         }
 
-        // Extract specifier text inside angle brackets and advance read cursor past '>'.
         const std::string header = content.substr(lt + 1, gt - lt - 1);
         pos = gt + 1;
 
@@ -313,7 +286,6 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
         if (colon == std::string::npos) {
             const std::string marker = to_upper(trim(header));
             if (marker == "EOR" && has_fields) {
-                // Commit accumulated record and reset state for the next QSO.
                 result.push_back(current);
                 current = QsoRecord{};
                 has_fields = false;
@@ -321,13 +293,12 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
             continue;
         }
 
-        // Parse `<FIELD_NAME:LENGTH[:DATA_TYPE]>` syntax; ignore optional data-type indicator.
+        // Parse <FIELD_NAME:LENGTH[:DATA_TYPE]>, ignoring optional data-type suffix.
         const std::string tag = to_upper(trim(header.substr(0, colon)));
         const std::string rest = header.substr(colon + 1);
         const size_t colon2 = rest.find(':');
         const std::string len_str = (colon2 == std::string::npos) ? rest : rest.substr(0, colon2);
 
-        // Convert field byte length; skip malformed non-numeric lengths without aborting parse.
         size_t len = 0;
         try {
             len = static_cast<size_t>(std::stoul(len_str));
@@ -335,14 +306,12 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
             continue;
         }
 
-        // Clamp length to remaining buffer bounds in case of a truncated file.
         if (pos + len > content.size()) {
             len = content.size() - pos;
         }
         const std::string val = content.substr(pos, len);
         pos += len;
 
-        // Populate known QsoRecord fields; unknown ADIF tags are consumed and ignored.
         has_fields = true;
         if (tag == "CALL") current.callsign = val;
         else if (tag == "QSO_DATE") current.qso_date = val;
@@ -372,7 +341,6 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
 /// @param path Filesystem path to the primary `.adi` log file.
 /// @return True if the log file was loaded, recovered, or initialized cleanly; false on empty path or I/O failure.
 bool AdifLogger::set_log_path(const std::string& path) {
-    // Reset in-memory log state for the newly requested path.
     log_path_ = path;
     records_.clear();
 
@@ -380,7 +348,6 @@ bool AdifLogger::set_log_path(const std::string& path) {
         return false;
     }
 
-    // Ensure parent directories exist before probing or creating log files.
     std::error_code ec;
     const std::filesystem::path p(log_path_);
     const std::filesystem::path bak(log_path_ + ".bak");
@@ -388,7 +355,6 @@ bool AdifLogger::set_log_path(const std::string& path) {
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    // Helper lambda reads and parses an entire ADIF file into a vector of QsoRecord entries.
     auto read_file_records = [](const std::filesystem::path& fpath) -> std::vector<QsoRecord> {
         std::ifstream ifs(fpath);
         if (!ifs.is_open()) {
@@ -401,8 +367,7 @@ bool AdifLogger::set_log_path(const std::string& path) {
 
     if (std::filesystem::exists(p, ec)) {
         records_ = read_file_records(p);
-        // Self-healing backup recovery: if primary log was truncated/corrupted (0 valid QSOs)
-        // while a valid .bak exists, automatically restore from backup.
+        // Restore from .bak if the primary log was truncated or corrupted to 0 valid QSOs.
         if (records_.empty() && std::filesystem::exists(bak, ec)) {
             auto recovered = read_file_records(bak);
             if (!recovered.empty()) {
@@ -411,11 +376,10 @@ bool AdifLogger::set_log_path(const std::string& path) {
             }
         }
     } else if (std::filesystem::exists(bak, ec)) {
-        // Primary log is missing but a backup survives; recover and rewrite primary atomically.
+        // Primary log is missing but a backup survives; recover and rewrite primary.
         records_ = read_file_records(bak);
         return write_atomic(log_path_, records_, false);
     } else {
-        // Neither primary nor backup exists yet; initialize a fresh file with an ADIF header.
         return ensure_file_with_header();
     }
     return true;
@@ -432,7 +396,6 @@ bool AdifLogger::write_atomic(const std::string& dest_path,
     if (dest_path.empty()) {
         return false;
     }
-    // Create missing parent directories quietly (non-throwing error_code overload).
     std::error_code ec;
     const std::filesystem::path target(dest_path);
     if (target.has_parent_path()) {
@@ -443,7 +406,7 @@ bool AdifLogger::write_atomic(const std::string& dest_path,
     const std::filesystem::path bak_path(dest_path + ".bak");
 
     {
-        // Write header and all records to temporary file in binary mode to guarantee exact LF byte counts.
+        // Binary mode keeps LF byte counts exact on Windows so ADIF length prefixes match.
         std::ofstream ofs(tmp_path, std::ios::out | std::ios::trunc | std::ios::binary);
         if (!ofs.is_open()) {
             return false;
@@ -453,7 +416,6 @@ bool AdifLogger::write_atomic(const std::string& dest_path,
             ofs << format_record(rec);
         }
         ofs.flush();
-        // Verify stream health before replacing the live log; remove partial temp file on failure.
         if (!ofs.good()) {
             ofs.close();
             std::filesystem::remove(tmp_path, ec);
@@ -461,15 +423,13 @@ bool AdifLogger::write_atomic(const std::string& dest_path,
         }
     }
 
-    // Preserve previous valid primary file as .bak before atomic swap.
     if (maintain_backup && std::filesystem::exists(target, ec) && std::filesystem::file_size(target, ec) > 0) {
         std::filesystem::copy_file(target, bak_path, std::filesystem::copy_options::overwrite_existing, ec);
     }
 
-    // Atomically move staged file into place on the same filesystem.
     std::filesystem::rename(tmp_path, target, ec);
     if (ec) {
-        // Fallback copy+remove if rename across devices/filesystems or Windows target lock fails.
+        // Fallback copy+remove if cross-filesystem rename or Windows target lock fails.
         ec.clear();
         std::filesystem::copy_file(tmp_path, target, std::filesystem::copy_options::overwrite_existing, ec);
         std::error_code rm_ec;
@@ -479,15 +439,14 @@ bool AdifLogger::write_atomic(const std::string& dest_path,
     return true;
 }
 
-/// @brief Ensures the configured primary log file exists and is non-empty, writing a header if needed.
-/// @return True if the file exists with content or was initialized successfully; false otherwise.
+/// @brief Creates the primary log file with an ADIF 3.1.4 header if it is missing or empty.
+/// @return True if the file exists with content or was initialized; false otherwise.
 bool AdifLogger::ensure_file_with_header() const {
     if (log_path_.empty()) {
         return false;
     }
     std::error_code ec;
     const std::filesystem::path p(log_path_);
-    // Initialize an empty or absent file with a valid ADIF header and zero QSO records.
     if (!std::filesystem::exists(p, ec) || std::filesystem::file_size(p, ec) == 0) {
         return write_atomic(log_path_, {}, false);
     }
@@ -498,13 +457,11 @@ bool AdifLogger::ensure_file_with_header() const {
 /// @param record QSO record to log (taken by value so defaults and sanitization can be applied).
 /// @return True if the record was accepted and persisted (or stored in memory when no path is set); false if callsign is empty or disk write fails.
 bool AdifLogger::log_qso(QsoRecord record) {
-    // Callsign is the minimum mandatory identifier for a valid QSO record.
     record.callsign = to_upper(trim(record.callsign));
     if (record.callsign.empty()) {
         return false;
     }
 
-    // Auto-fill missing UTC date/time stamps at logging time.
     if (record.qso_date.empty()) {
         record.qso_date = current_utc_date();
     }
@@ -514,12 +471,10 @@ bool AdifLogger::log_qso(QsoRecord record) {
     if (record.time_off.empty()) {
         record.time_off = current_utc_time();
     }
-    // Trim frequency and automatically derive ADIF band if caller left band empty.
     record.freq_mhz = trim(record.freq_mhz);
     if (record.band.empty() && !record.freq_mhz.empty()) {
         record.band = derive_band_from_freq_str(record.freq_mhz);
     }
-    // Apply standard CW mode and 599 RST defaults when unspecified.
     if (record.mode.empty()) {
         record.mode = "CW";
     }
@@ -529,11 +484,10 @@ bool AdifLogger::log_qso(QsoRecord record) {
     if (record.rst_rcvd.empty()) {
         record.rst_rcvd = "599";
     }
-    // Normalize contest identifier and single-line comment before storing.
     record.contest_id = to_upper(sanitize_adif_value(record.contest_id));
     record.comment = sanitize_adif_value(record.comment);
 
-    // Auto-populate station metadata from the active StationProfile when omitted on the record.
+    // Fill omitted station metadata from the active StationProfile.
     if (record.station_callsign.empty() && !station_profile_.station_callsign.empty()) {
         record.station_callsign = to_upper(sanitize_adif_value(station_profile_.station_callsign));
     }
@@ -558,7 +512,6 @@ bool AdifLogger::log_qso(QsoRecord record) {
 
     records_.push_back(record);
 
-    // Flush the full log atomically (updating .bak) whenever a backing file path is configured.
     if (!log_path_.empty()) {
         return write_atomic(log_path_, records_, true);
     }
@@ -578,7 +531,6 @@ bool AdifLogger::export_adif(const std::string& dest_path) const {
 /// @return True if export succeeded; false on I/O error.
 bool AdifLogger::export_adif_by_contest(const std::string& dest_path,
                                         const std::string& contest_id) const {
-    // Normalize target contest ID once and filter records by exact case-insensitive match.
     const std::string target = to_upper(trim(contest_id));
     std::vector<QsoRecord> filtered;
     for (const auto& rec : records_) {

@@ -201,25 +201,22 @@ public:
     /// @brief Returns whether the user has enabled live RX speaker pass-through monitoring.
     /// @return `true` if enabled; `false` otherwise.
     bool is_speaker_monitor_enabled() const noexcept {
-        // Atomic relaxed read is sufficient for UI status polling.
         return speaker_monitor_enabled_.load(std::memory_order_relaxed);
     }
 
     /// @brief Sets the speaker pass-through monitor gain in `[0.0, 1.0]`.
     /// @param volume Linear monitor output gain (clamped to `[0.0, 1.0]`).
-    void set_speaker_monitor_volume(float volume);  // 0.0 .. 1.0
+    void set_speaker_monitor_volume(float volume);
 
     /// @brief Returns the configured speaker pass-through monitor volume in `[0.0, 1.0]`.
     /// @return Linear monitor gain.
     float speaker_monitor_volume() const noexcept {
-        // Atomic relaxed read of the linear speaker monitor gain.
         return speaker_monitor_volume_.load(std::memory_order_relaxed);
     }
 
     /// @brief Returns whether the speaker monitor is currently auto-muted because TX is transmitting.
     /// @return `true` if speaker monitoring is enabled AND `tx_is_transmitting()` is currently true.
     bool is_speaker_monitor_muted_by_tx() const noexcept {
-        // Speaker pass-through auto-mutes exclusively when enabled and an active TX transmission is underway.
         return speaker_monitor_enabled_.load(std::memory_order_relaxed) && tx_is_transmitting();
     }
 
@@ -234,7 +231,6 @@ public:
     /// @brief Returns whether the Keyer Presence Gate is currently enabled.
     /// @return `true` if enabled; `false` if bypassed.
     bool keyer_presence_gate_enabled() const noexcept {
-        // Relaxed load of the presence gate toggle.
         return keyer_presence_gate_enabled_.load(std::memory_order_relaxed);
     }
 
@@ -251,7 +247,6 @@ public:
     /// @brief Returns whether the simulated KiloCW Hardware Keyer is active.
     /// @return `true` if simulated keyer mode is enabled; `false` otherwise.
     bool is_simulated_kilocw_keyer() const noexcept {
-        // Relaxed load of the offline hardware simulation switch.
         return simulated_keyer_enabled_.load(std::memory_order_relaxed);
     }
 
@@ -430,7 +425,6 @@ public:
     /// @brief Returns the total number of self-healing watchdog recoveries performed during this session.
     /// @return Cumulative recovery count.
     uint64_t watchdog_recovery_count() const noexcept {
-        // Relaxed load of the monotonically incremented watchdog recovery counter.
         return watchdog_recoveries_.load(std::memory_order_relaxed);
     }
 

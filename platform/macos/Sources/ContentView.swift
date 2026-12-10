@@ -2,36 +2,33 @@
 // @file: platform/macos/Sources/ContentView.swift
 // @author: John Durham (KD8UFZ)
 // @date: 2026-12-06
-// @description: Root SwiftUI workspace container assembling the top audio bar, Metal waterfall, unified RX/TX chat stream, collapsible QSL logger, and global AppKit key-down monitor.
+// @description: Root workspace view wiring the audio bar, Metal waterfall, RX/TX chat stream, QSL logger, and global key monitor.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import AppKit
 import SwiftUI
 
-/// @brief Focused native macOS workspace container coordinating all primary panes and global keyboard shortcuts.
-///        - Top: Slim Audio Bar + Priority Routing + Live Speaker Monitor + Log Collapse Toggle.
-///        - Main Left: Metal Waterfall (200-1,200 Hz) + Docked Vertical Level Strip + Unified Chat-Room Stream
-///          (with smooth inline bottom SAIT TX bar toggled via Ctrl+I / Cmd+I — no 4th side window).
-///        - Collapsible Right Pane (Window -> Toggle QSL Logger Cmd+L or top-bar icon):
-///          Rapid QSL / ADIF 3.1.4 Logger with Date/Contest grouping & filtered ADIF export.
+/// @brief Main macOS workspace container wiring all primary panes and global keyboard shortcuts.
+///        - Top: Audio bar, priority routing, speaker monitor, and log toggle.
+///        - Main Left: Metal waterfall (200-1,200 Hz), vertical level meter, and RX/TX chat stream
+///          with docked inline TX bar (Ctrl+I / Cmd+I).
+///        - Collapsible Right (Cmd+L): QSL / ADIF 3.1.4 logger.
 struct ContentView: View {
     // MARK: - Observed State & Event Monitor Handle
 
-    /// @brief Shared reactive ViewModel driving all subviews and keyboard commands.
+    /// @brief Shared ViewModel driving subviews and keyboard commands.
     @ObservedObject var vm: EngineViewModel
-    /// @brief Opaque token returned by `NSEvent.addLocalMonitorForEvents` for cleanup in `onDisappear`.
+    /// @brief Token returned by `NSEvent.addLocalMonitorForEvents`, removed in `onDisappear`.
     @State private var keyMonitor: Any? = nil
 
     // MARK: - View Body
 
-    /// @brief Composes the full-window dark-mode workspace, conditional audio error banner, and Settings modal sheet.
+    /// @brief Main workspace layout, diagnostic error banner, and Settings sheet.
     var body: some View {
         VStack(spacing: 0) {
-            // Top bar: audio routing, speaker monitor, level meter, test tone, pitch snap, keyer popover, and pane toggles.
             AudioBarView(vm: vm)
 
-            // Conditional diagnostic error strip with one-click GitHub Issues & Email reporting.
             if vm.hasActiveErrorReport || !vm.audioStatusMessage.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -100,9 +97,7 @@ struct ContentView: View {
                 .background(Color.orange.opacity(0.13))
             }
 
-            // Main horizontal split: Left Waterfall + Chat Stream (flexible), Right Collapsible QSL Logger (fixed 295 pt).
             HStack(spacing: 8) {
-                // Main Waterfall + Chat-Room Stream (expands full-width when QSL Logger is hidden).
                 VStack(spacing: 8) {
                     WaterfallPanelView(vm: vm)
                         .frame(minHeight: 165, idealHeight: 210, maxHeight: 260)
@@ -112,7 +107,6 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Collapsible QSL / ADIF 3.1.4 Logger Pane (Cmd+L or Hide/Show Log icon).
                 if vm.isQsoLoggerVisible {
                     QsoLoggerView(vm: vm)
                         .frame(width: 295)
@@ -124,15 +118,13 @@ struct ContentView: View {
         }
         .background(Color(red: 0.035, green: 0.045, blue: 0.068))
         .preferredColorScheme(.dark)
-        // Modal Settings sheet (Cmd+, or gear icon).
         .sheet(isPresented: $vm.showSettingsSheet) {
             SettingsView(vm: vm)
         }
-        // Defer priority CoreAudio input auto-start until after the SwiftUI WindowGroup mounts.
+        // Start CoreAudio after WindowGroup mounts so the UI is visible before any mic permission prompt.
         .task {
             await vm.performDeferredStartupAudioAutoStart()
         }
-        // Install local AppKit key-down interceptor on mount and release it on tear-down.
         .onAppear {
             installKeyboardMonitor()
         }
@@ -146,17 +138,16 @@ struct ContentView: View {
 
     // MARK: - Global Keyboard Shortcut Flow
 
-    /// @brief Installs a local AppKit `.keyDown` event monitor to intercept workspace shortcuts regardless of SwiftUI focus.
-    ///        Handles `Cmd+,` (Settings), `Cmd+L` (QSL Logger), `Cmd+I`/`Ctrl+I` (Inline TX bar),
-    ///        dual-stage `Esc` (hide TX bar -> abort active TX with `0x18`), and bare Left/Right arrows (+/- 5 Hz tuning).
+    /// @brief Installs a local AppKit `.keyDown` monitor for workspace shortcuts independent of SwiftUI focus:
+    ///        `Cmd+,` (Settings), `Cmd+L` (QSL Logger), `Cmd+I`/`Ctrl+I` (TX bar),
+    ///        dual-stage `Esc` (unfocus -> abort active TX with `0x18`), and Left/Right arrows (+/- 5 Hz).
     private func installKeyboardMonitor() {
-        // Guard against duplicate registration across SwiftUI view re-appearances.
+        // SwiftUI can fire onAppear more than once; register only once.
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Strip device-dependent bits (e.g., Caps Lock/Function) for clean modifier matching.
+            // Mask out device-dependent flags (Caps Lock, Fn) before comparing modifiers.
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-            // Cmd+, : Open Settings View (swallow event by returning nil).
             if flags == .command && event.charactersIgnoringModifiers == "," {
                 Task { @MainActor in
                     vm.showSettingsSheet = true
@@ -164,7 +155,6 @@ struct ContentView: View {
                 return nil
             }
 
-            // Cmd+L : Toggle QSL Logger Pane.
             if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "l" {
                 Task { @MainActor in
                     vm.toggleQsoLogger()
@@ -172,7 +162,6 @@ struct ContentView: View {
                 return nil
             }
 
-            // Cmd+I or Ctrl+I : Focus the permanent inline bottom TX bar inside chat-room window.
             if (flags == .command || flags == .control),
                event.charactersIgnoringModifiers?.lowercased() == "i" {
                 Task { @MainActor in
@@ -181,9 +170,8 @@ struct ContentView: View {
                 return nil
             }
 
-            // Dual-Stage Esc (keyCode 53):
-            //   1st Esc when bottom TX bar is open -> closes TX bar (active FIFO TX keeps sending)
-            //   2nd Esc (or Esc when TX bar is closed & TX active) -> immediately halts TX + sends 0x18 abort
+            // Esc (53): 1st press releases text focus while active FIFO TX finishes;
+            // 2nd press (or Esc while not editing) aborts active TX and sends 0x18.
             if event.keyCode == 53 && !vm.showSettingsSheet {
                 var handled = false
                 MainActor.assumeIsolated {
@@ -194,7 +182,7 @@ struct ContentView: View {
                 }
             }
 
-            // Left (123) / Right (124) arrows: Fine-tune waterfall +/- 5 Hz only when no text field holds focus.
+            // Left (123) / Right (124): nudge lock pitch +/- 5 Hz when no text field is focused.
             if flags.isEmpty && (event.keyCode == 123 || event.keyCode == 124) && !vm.showSettingsSheet {
                 let firstResp = NSApp.keyWindow?.firstResponder
                 let isEditingText = (firstResp is NSTextView) || (firstResp is NSTextField)
@@ -207,7 +195,6 @@ struct ContentView: View {
                 }
             }
 
-            // Pass unhandled key events through to standard AppKit/SwiftUI responder chain.
             return event
         }
     }

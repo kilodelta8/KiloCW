@@ -109,7 +109,6 @@ double TxQueue::spacing_dit_ms_locked() const noexcept {
 /// @param text Raw ASCII text string (normalized to trimmed uppercase single-line text).
 /// @return Monotonic queue item ID, or 0 if sanitized text is empty.
 uint64_t TxQueue::enqueue_line(const std::string& text) {
-    // Normalize whitespace/newlines to single spaces and uppercase all characters before locking.
     std::string cleaned;
     cleaned.reserve(text.size());
     for (char c : text) {
@@ -119,7 +118,6 @@ uint64_t TxQueue::enqueue_line(const std::string& text) {
             cleaned.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
         }
     }
-    // Trim leading and trailing spaces so blank lines are rejected cleanly.
     while (!cleaned.empty() && cleaned.front() == ' ') {
         cleaned.erase(cleaned.begin());
     }
@@ -132,7 +130,7 @@ uint64_t TxQueue::enqueue_line(const std::string& text) {
 
     std::lock_guard<std::mutex> lock(mu_);
 
-    // Close out any open live-typing item so the newly enqueued macro/line begins as a distinct item.
+    // Close out any open live-typing item so the new line starts as a distinct item.
     if (active_index_ != kNoActive && active_is_live_) {
         active_is_live_ = false;
         auto& active = items_[active_index_];
@@ -143,7 +141,6 @@ uint64_t TxQueue::enqueue_line(const std::string& text) {
         }
     }
 
-    // Append new queued item with monotonic ID.
     TxQueueItem item{};
     item.id = next_id_++;
     item.text = std::move(cleaned);
@@ -151,7 +148,7 @@ uint64_t TxQueue::enqueue_line(const std::string& text) {
     item.chars_sent = 0;
     items_.push_back(std::move(item));
 
-    // Bound queue history length by evicting the oldest completed/aborted item and shifting active_index_.
+    // Bound queue history by evicting the oldest completed item and shifting active_index_.
     if (items_.size() > kMaxHistoryItems && active_index_ > 0) {
         if (items_.front().state == TxItemState::Sent || items_.front().state == TxItemState::Aborted) {
             items_.erase(items_.begin());
@@ -161,7 +158,6 @@ uint64_t TxQueue::enqueue_line(const std::string& text) {
         }
     }
 
-    // Immediately promote the new item if transmitter is currently idle.
     if (active_index_ == kNoActive) {
         start_next_item_locked();
     }
@@ -172,24 +168,21 @@ uint64_t TxQueue::enqueue_line(const std::string& text) {
 /// @param ch Typed ASCII character (CR/LF converted to space; unsupported Morse characters ignored).
 /// @return ID of the live TxQueueItem receiving the character, or 0 if @p ch is not Morse-encodable.
 uint64_t TxQueue::append_live_char(char ch) {
-    // Treat Enter/newline during live typing as a word space.
     if (ch == '\r' || ch == '\n') {
         ch = ' ';
     }
     const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    // Validate character against MorseTable before locking.
     if (upper != ' ' && dsp::MorseTable::encode(upper).empty()) {
         return 0;
     }
 
     std::lock_guard<std::mutex> lock(mu_);
-    // Append directly onto an already-open live item so typing streams seamlessly into one TX bubble.
+    // Append onto an open live item so continuous typing stays in one TX bubble.
     if (active_index_ != kNoActive && active_is_live_) {
         items_[active_index_].text.push_back(upper);
         return items_[active_index_].id;
     }
 
-    // Create a new live item (immediately Sending if idle, or Queued behind an active line item).
     TxQueueItem item{};
     item.id = next_id_++;
     item.text.push_back(upper);
@@ -208,7 +201,6 @@ uint64_t TxQueue::append_live_char(char ch) {
 /// @brief Immediately aborts all active and queued items, flushes Morse segments, and forces key-up.
 void TxQueue::abort() {
     std::lock_guard<std::mutex> lock(mu_);
-    // Mark all in-flight and queued items as Aborted so history reflects the operator stop.
     for (auto& item : items_) {
         if (item.state == TxItemState::Sending || item.state == TxItemState::Queued) {
             item.state = TxItemState::Aborted;
@@ -322,24 +314,20 @@ bool TxQueue::advance_ms(double dt_ms) {
             return key_down_;
         }
 
-        // Consume dt_ms across one or more Morse segments until exhausted or queue empties.
         double remaining = dt_ms;
         while (remaining > 0.0) {
             if (seg_queue_.empty()) {
                 if (active_index_ != kNoActive) {
                     auto& item = items_[active_index_];
                     if (item.chars_sent < item.text.size()) {
-                        // Load next character from the active item.
                         load_next_char_segments_locked(keyed_events);
                     } else if (!active_is_live_) {
-                        // Completed a fixed line item; mark Sent and advance to next queued item.
                         item.state = TxItemState::Sent;
                         active_index_ = kNoActive;
                         need_inter_item_space_ = true;
                         start_next_item_locked();
                     }
                 }
-                // Still no segments to play (idle or live item waiting for next keystroke): force key-up.
                 if (seg_queue_.empty()) {
                     key_down_ = false;
                     result_key_down = false;
@@ -347,7 +335,6 @@ bool TxQueue::advance_ms(double dt_ms) {
                 }
             }
 
-            // Step through the head segment, consuming either part or all of its remaining duration.
             auto& seg = seg_queue_.front();
             key_down_ = seg.key_down;
             if (remaining < seg.duration_ms) {
@@ -357,7 +344,6 @@ bool TxQueue::advance_ms(double dt_ms) {
                 remaining -= seg.duration_ms;
                 const bool adv = seg.advances_char;
                 seg_queue_.pop_front();
-                // Increment item.chars_sent when a character's terminating gap finishes.
                 if (adv && active_index_ != kNoActive) {
                     auto& item = items_[active_index_];
                     if (item.chars_sent < item.text.size()) {
@@ -369,7 +355,7 @@ bool TxQueue::advance_ms(double dt_ms) {
         }
     }
 
-    // Emit live TX characters outside mutex lock so chat transcript / engine callbacks stay deadlock-free.
+    // Dispatch outside mu_ so chat transcript / engine callbacks cannot deadlock.
     if (cb_copy) {
         for (const auto& [ch, is_new] : keyed_events) {
             cb_copy(ch, is_new);

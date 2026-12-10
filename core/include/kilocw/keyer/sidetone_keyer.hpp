@@ -58,7 +58,7 @@ public:
 
     /// @brief Sets the sidetone output gain in `[0.0, 1.0]`.
     /// @param volume Linear output volume scaling factor.
-    void set_volume(float volume);  // 0.0 .. 1.0
+    void set_volume(float volume);
 
     /// @brief Returns the current sidetone output gain in `[0.0, 1.0]`.
     /// @return Linear volume scaling factor.
@@ -66,7 +66,7 @@ public:
 
     /// @brief Sets the raised-cosine rise/fall edge ramp duration in milliseconds.
     /// @param ramp_ms Edge shaping duration in ms (default 5.0 ms for zero key-clicks).
-    void set_ramp_ms(float ramp_ms);  // default 5.0 ms raised-cosine rise/fall
+    void set_ramp_ms(float ramp_ms);
 
     /// @brief Returns the configured raised-cosine ramp duration in milliseconds.
     /// @return Ramp duration in ms.
@@ -93,7 +93,7 @@ private:
     /// @brief Phase-continuous oscillator accumulator in radians (owned by audio render thread).
     double phase_ = 0.0;
     /// @brief Current linear ramp progress in `[0.0, 1.0]` mapped through `0.5 * (1 - cos(pi * ramp_pos_))`.
-    float ramp_pos_ = 0.0f;  // 0.0 (key-up) .. 1.0 (key-down), shaped via raised cosine
+    float ramp_pos_ = 0.0f;
 };
 
 }  // namespace kilocw::keyer

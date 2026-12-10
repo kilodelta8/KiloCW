@@ -134,7 +134,6 @@ std::string normalize_com_device_path(const std::string& target) {
 std::vector<Win32SerialPortInfo> list_win32_com_ports() {
     std::vector<Win32SerialPortInfo> ports;
 #if defined(_WIN32)
-    // Enumerate active COM port device interfaces via SetupAPI GUID_DEVINTERFACE_COMPORT.
     HDEVINFO dev_info = ::SetupDiGetClassDevsW(
         &GUID_DEVINTERFACE_COMPORT, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (dev_info == INVALID_HANDLE_VALUE) {
@@ -173,7 +172,7 @@ std::vector<Win32SerialPortInfo> list_win32_com_ports() {
 
     ::SetupDiDestroyDeviceInfoList(dev_info);
 
-    // Prioritize Espressif ESP32-S3 / KiloCW Keyer Hub ports first, then sort alphabetically by COM name.
+    // Sort Espressif ESP32-S3 / KiloCW hubs first, then alphabetically by COM name.
     std::sort(ports.begin(), ports.end(), [](const Win32SerialPortInfo& a, const Win32SerialPortInfo& b) {
         if (a.is_espressif_esp32s3 != b.is_espressif_esp32s3) {
             return a.is_espressif_esp32s3;
@@ -220,7 +219,7 @@ bool Win32SerialKeyer::open_port(const std::string& target, bool require_kilocw_
         return false;
     }
 
-    // Configure 115200 8N1 raw framing without hardware flow control so DTR/RTS stay manually controllable.
+    // 115200 8N1 with flow control disabled so DTR/RTS stay under manual EscapeCommFunction control.
     DCB dcb{};
     dcb.DCBlength = sizeof(DCB);
     if (!::GetCommState(h, &dcb)) {
@@ -246,7 +245,7 @@ bool Win32SerialKeyer::open_port(const std::string& target, bool require_kilocw_
         return false;
     }
 
-    // Non-blocking overlapped timeouts (return immediately on queued reads; timed waits handled via OVERLAPPED events).
+    // Immediate-return read timeouts; bounded waits are handled via OVERLAPPED events.
     COMMTIMEOUTS to{};
     to.ReadIntervalTimeout = MAXDWORD;
     to.ReadTotalTimeoutMultiplier = 0;
@@ -368,7 +367,7 @@ void Win32SerialKeyer::set_key_down(bool down) {
         const char* cmd = down ? "\x01" "K1\n" : "\x01" "K0\n";
         (void)write_overlapped_locked(cmd, 4, 25);
     } else {
-        // Generic DTR/RTS straight-key adapter fallback (asserts both DTR & RTS for optocoupler compatibility).
+        // Assert both DTR and RTS to cover common optocoupler keyer wiring variants.
         set_dtr_rts_locked(down, down);
     }
 #else

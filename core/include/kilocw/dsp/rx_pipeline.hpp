@@ -23,7 +23,7 @@
 namespace kilocw::dsp {
 
 /// @brief Complete RX DSP pipeline for CW reception and spectral visualization.
-/// @details Orchestrates four concurrent processing stages over incoming mono audio:
+/// @details Runs four processing stages over incoming mono audio:
 ///   - Peak / RMS audio metering with clipping-hold detection.
 ///   - Anti-aliased 4x decimation feeding a 2048-point Hann-windowed FFT waterfall (200-1200 Hz, 256 bins).
 ///   - Three-stage cascaded narrow bandpass filter feeding a Hann-windowed Goertzel tone detector.
@@ -106,7 +106,7 @@ private:
     /// @brief Transform size for the decimated waterfall FFT.
     static constexpr size_t kFftSize = 2048;
     /// @brief Hop size in decimated samples between consecutive waterfall rows (~21.3 ms at 12 kHz -> ~46.9 rows/sec).
-    static constexpr size_t kFftHop = 256;  // ~21.3 ms at 12 kHz -> ~46.9 rows/sec
+    static constexpr size_t kFftHop = 256;
 
     /// @brief First stage of the 4th-order anti-aliasing lowpass filter before 4x decimation.
     Biquad decim_lp1_;
