@@ -1,8 +1,9 @@
 //---------------------------------------------
 // @file: platform/linux/src/main_linux.cpp
-// @author: John Durham (KD8UFZ)
-// @date: 2026-12-07
-// @description: Native Linux GTK4 + Cairo 3-pane desktop GUI and secret Shift/Alt (--cli) terminal host wired to libkilocw_core, PulseAudio/ALSA, and POSIX USB serial keyers.
+// @author: John S. Durham
+// @date: 2026-12-17
+// @description: Native Linux GTK4 + Cairo 3-pane desktop GUI (with Monitor Output dropdown and clean monitor teardown) and secret Shift/Alt (--cli) terminal host for KiloCW v1.0.0-Alpha.
+// @andMore: Normal launcher click opens GTK4 GUI; Shift/Alt click or --cli opens terminal CLI mode.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 // Copyright (c) 2026 John Durham (KD8UFZ)
@@ -403,6 +404,7 @@ struct GtkAppState {
     std::unique_ptr<kilocw::hal::AudioHAL> audio;
     LinuxUserSettings settings;
     std::vector<kilocw::hal::AudioDeviceInfo> audio_devices;
+    std::vector<kilocw::hal::AudioDeviceInfo> output_devices;
     std::vector<kilocw::linux_hal::SerialPortInfo> serial_ports;
 
     // Cairo RGB24 waterfall backing buffer (256 x 180).
@@ -420,6 +422,7 @@ struct GtkAppState {
     GtkWidget* combo_audio = nullptr;
     GtkWidget* btn_audio = nullptr;
     GtkWidget* btn_mon = nullptr;
+    GtkWidget* combo_out_audio = nullptr;
     GtkWidget* scale_mon = nullptr;
     GtkWidget* btn_test = nullptr;
     GtkWidget* combo_pitch = nullptr;
@@ -497,6 +500,19 @@ struct GtkAppState {
             gtk_widget_remove_css_class(tx_bar, "tx-disabled");
         } else {
             gtk_widget_add_css_class(tx_bar, "tx-disabled");
+        }
+    }
+
+    void sync_output_stream() {
+        const bool need_out = monitor_on || engine.is_test_signal_enabled() || engine.tx_is_transmitting();
+        if (need_out) {
+            if (!audio->is_output_running()) {
+                (void)audio->start_output(kilocw::kDefaultSampleRate, [this](float* buf, size_t n, int sr) {
+                    engine.render_tx_audio(buf, n, sr);
+                });
+            }
+        } else if (audio->is_output_running()) {
+            audio->stop_output();
         }
     }
 
@@ -961,7 +977,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
         st->window = gtk_application_window_new(gapp);
-        gtk_window_set_title(GTK_WINDOW(st->window), "KiloCW v0.1.7-alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger");
+        gtk_window_set_title(GTK_WINDOW(st->window), "KiloCW v1.0.0-Alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger");
         gtk_window_set_default_size(GTK_WINDOW(st->window), 1280, 740);
 
         GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -988,6 +1004,15 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
 
         st->btn_mon = gtk_button_new_with_label("Mon OFF");
         gtk_box_append(GTK_BOX(top), st->btn_mon);
+
+        st->output_devices = st->audio->list_output_devices();
+        std::vector<const char*> out_labels;
+        for (const auto& d : st->output_devices) out_labels.push_back(d.name.c_str());
+        if (out_labels.empty()) out_labels.push_back("Default Speakers");
+        out_labels.push_back(nullptr);
+        st->combo_out_audio = gtk_drop_down_new_from_strings(out_labels.data());
+        gtk_widget_set_tooltip_text(st->combo_out_audio, "Monitor Output Device (defaults to built-in speakers)");
+        gtk_box_append(GTK_BOX(top), st->combo_out_audio);
 
         st->scale_mon = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 1.0, 0.05);
         gtk_range_set_value(GTK_RANGE(st->scale_mon), 0.65);
@@ -1168,7 +1193,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_box_append(GTK_BOX(st->qsl_pane), qso_scroll);
         st->refresh_qso_list();
 
-        st->lbl_status = gtk_label_new("KiloCW v0.1.7-alpha Ready — Ctrl+I: Focus TX | Ctrl+L: QSL | Hold Shift on launcher for CLI");
+        st->lbl_status = gtk_label_new("KiloCW v1.0.0-Alpha Ready — Ctrl+I: Focus TX | Ctrl+L: QSL | Hold Shift on launcher for CLI");
         gtk_label_set_xalign(GTK_LABEL(st->lbl_status), 0.0f);
         gtk_box_append(GTK_BOX(root), st->lbl_status);
 
@@ -1183,7 +1208,20 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
             auto* s = static_cast<GtkAppState*>(data);
             s->monitor_on = !s->monitor_on;
             s->engine.set_speaker_monitor_enabled(s->monitor_on);
+            s->sync_output_stream();
             gtk_button_set_label(GTK_BUTTON(s->btn_mon), s->monitor_on ? "Mon ON" : "Mon OFF");
+        }), st);
+
+        g_signal_connect(st->combo_out_audio, "notify::selected", G_CALLBACK(+[](GObject* obj, GParamSpec*, gpointer data) {
+            auto* s = static_cast<GtkAppState*>(data);
+            const guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+            if (idx < s->output_devices.size()) {
+                s->audio->set_output_device(s->output_devices[idx].id);
+                if (s->audio->is_output_running()) {
+                    s->audio->stop_output();
+                    s->sync_output_stream();
+                }
+            }
         }), st);
 
         g_signal_connect(st->scale_mon, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer data) {
@@ -1196,6 +1234,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
             const bool next = !s->engine.is_test_signal_enabled();
             if (next) s->engine.configure_test_signal(s->lock_hz, 20.0f, "CQ CQ DE KD8UFZ KD8UFZ K   ");
             s->engine.set_test_signal_enabled(next);
+            s->sync_output_stream();
             gtk_button_set_label(GTK_BUTTON(s->btn_test), next ? "Test ON" : "Test 700Hz");
         }), st);
 
@@ -1229,6 +1268,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
             auto* s = static_cast<GtkAppState*>(data);
             const std::string line = gtk_editable_get_text(GTK_EDITABLE(s->entry_tx));
             if (!line.empty() && s->engine.tx_enqueue_line(line) > 0) {
+                s->sync_output_stream();
                 gtk_editable_set_text(GTK_EDITABLE(s->entry_tx), "");
             }
         };
@@ -1288,9 +1328,8 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         }), st);
         gtk_widget_add_controller(st->window, win_keys);
 
-        (void)st->audio->start_output(kilocw::kDefaultSampleRate, [st](float* buf, size_t n, int sr) {
-            st->engine.render_tx_audio(buf, n, sr);
-        });
+        // Start output only on demand (Mon ON, Test ON, or TX active) so Mon OFF keeps the output stream torn down.
+        st->sync_output_stream();
         (void)st->audio->start_input(st->opt.audio_dev, kilocw::kDefaultSampleRate, [st](const float* buf, size_t n, int sr) {
             st->engine.set_sample_rate(sr);
             st->engine.process_rx_audio(buf, n);

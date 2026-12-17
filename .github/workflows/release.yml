@@ -1,8 +1,9 @@
 #---------------------------------------------
 # @file: .github/workflows/release.yml
-# @author: John Durham (KD8UFZ)
-# @date: 2026-12-06
-# @description: Build & Publish KiloCW Release
+# @author: John S. Durham
+# @date: 2026-12-17
+# @description: Build & Publish KiloCW v1.0.0-Alpha Release artifacts for macOS, Linux (GTK4 .deb + tarball), and Windows x64.
+# @andMore: Strictly omits llvm; requires GTK4 on Linux and validates .deb dependencies and desktop entry.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
 
@@ -67,13 +68,18 @@ jobs:
       - name: Install Linux Build & Audio Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build pkg-config libasound2-dev libpulse-dev libgtk-4-dev libepoxy-dev libx11-dev dpkg-dev
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config libasound2-dev libpulse-dev libgtk-4-dev libepoxy-dev libx11-dev desktop-file-utils dpkg-dev
 
-      - name: Build KiloCW for Linux
+      - name: Build KiloCW for Linux (GTK4 GUI Required)
         run: |
-          mkdir -p build && cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release
-          cmake --build . --config Release -j$(nproc)
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKILOCW_BUILD_TESTS=ON \
+            -DKILOCW_BUILD_LINUX=ON \
+            -DKILOCW_BUILD_LINUX_GUI=ON
+          cmake --build build --config Release -j$(nproc)
+          ctest --test-dir build --output-on-failure
+          ldd build/platform/linux/kilocw | grep -q "libgtk-4"
 
       - name: Package Linux Tarball & .deb
         run: |
@@ -82,15 +88,16 @@ jobs:
           CLEAN_VER="${VERSION#v}"
           PKG_DIR="dist/KiloCW-${VERSION}-linux-x86_64"
           mkdir -p "$PKG_DIR"
-          find build -maxdepth 3 -type f \( -executable -o -name "*.a" -o -name "*.so" \) -exec cp {} "$PKG_DIR/" \; 2>/dev/null || true
-          cp scripts/install-linux.sh LICENSE README.md "$PKG_DIR/"
+          cp build/platform/linux/kilocw "$PKG_DIR/kilocw"
+          cp build/core/libkilocw_core.a "$PKG_DIR/libkilocw_core.a"
+          cp scripts/install-linux.sh LICENSE README.md TESTING.md "$PKG_DIR/"
           tar -czvf "dist/KiloCW-${VERSION}-linux-x86_64.tar.gz" -C dist "KiloCW-${VERSION}-linux-x86_64"
 
-          # Assemble Debian/Ubuntu .deb package.
+          # Assemble Debian/Ubuntu .deb package with native GTK4 binary, hicolor icons, desktop entry, and postinst.
           DEB_ROOT="dist/deb_pkg"
           mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/local/bin" "$DEB_ROOT/usr/local/lib" "$DEB_ROOT/usr/share/applications"
-          find "$PKG_DIR" -maxdepth 1 -type f -executable ! -name "*.sh" -exec cp {} "$DEB_ROOT/usr/local/bin/" \;
-          find "$PKG_DIR" -maxdepth 1 -type f \( -name "*.a" -o -name "*.so" \) -exec cp {} "$DEB_ROOT/usr/local/lib/" \;
+          install -m 0755 build/platform/linux/kilocw "$DEB_ROOT/usr/local/bin/kilocw"
+          install -m 0644 build/core/libkilocw_core.a "$DEB_ROOT/usr/local/lib/libkilocw_core.a"
           for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
             if [ -f "platform/linux/assets/hicolor/$sz/apps/kilocw.png" ]; then
               mkdir -p "$DEB_ROOT/usr/share/icons/hicolor/$sz/apps"
@@ -111,7 +118,14 @@ jobs:
           Terminal=false
           Categories=HamRadio;AudioVideo;Utility;
           Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+          Actions=cli;
+
+          [Desktop Action cli]
+          Name=Launch KiloCW in Terminal CLI Mode
+          Exec=x-terminal-emulator -e /usr/local/bin/kilocw --cli
           EOF
+          desktop-file-validate "$DEB_ROOT/usr/share/applications/kilocw.desktop"
+
           # Convert hyphens to '~' so dpkg sorts pre-release versions before the final release.
           cat <<EOF > "$DEB_ROOT/DEBIAN/control"
           Package: kilocw
@@ -119,11 +133,31 @@ jobs:
           Section: hamradio
           Priority: optional
           Architecture: amd64
-          Depends: libasound2, libpulse0
-          Maintainer: John Durham (KD8UFZ) <jdurham937@gmail.com>
+          Depends: libgtk-4-1, libepoxy0, libasound2 | libasound2t64, libpulse0
+          Maintainer: John S. Durham (KD8UFZ) <kilo.kilo.delta8@gmail.com>
           Description: Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
           EOF
-          dpkg-deb --build "$DEB_ROOT" "dist/kilocw_${CLEAN_VER//-/\~}_amd64.deb"
+
+          cat <<'EOF' > "$DEB_ROOT/DEBIAN/postinst"
+          #!/usr/bin/env bash
+          set -e
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+          fi
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+          fi
+          TARGET_USER="${SUDO_USER:-$USER}"
+          if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && getent group dialout >/dev/null 2>&1; then
+            usermod -aG dialout "$TARGET_USER" >/dev/null 2>&1 || true
+          fi
+          EOF
+          chmod 0755 "$DEB_ROOT/DEBIAN/postinst"
+
+          DEB_OUT="dist/kilocw_${CLEAN_VER//-/\~}_amd64.deb"
+          dpkg-deb --build "$DEB_ROOT" "$DEB_OUT"
+          dpkg-deb -I "$DEB_OUT"
+          dpkg-deb -I "$DEB_OUT" | grep -q "libgtk-4-1"
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4

@@ -58,6 +58,18 @@ public:
     /// @return Vector of discovered `AudioDeviceInfo` descriptors.
     virtual std::vector<AudioDeviceInfo> list_input_devices() const = 0;
 
+    /// @brief Enumerates available audio output devices for Monitor Output selection (defaults to `"default"`).
+    virtual std::vector<AudioDeviceInfo> list_output_devices() const {
+        AudioDeviceInfo def{};
+        def.id = "default";
+        def.name = "Default Speakers";
+        def.is_default = true;
+        return {def};
+    }
+
+    /// @brief Sets the target output device ID used by subsequent `start_output()` calls (empty or `"default"` uses OS default).
+    virtual void set_output_device(const std::string& /*device_id*/) {}
+
     /// @brief Starts audio capture on the specified input device.
     /// @param device_id Platform device identifier from `list_input_devices()` (or empty for system default).
     /// @param sample_rate Requested capture sample rate in Hertz.

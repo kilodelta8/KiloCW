@@ -35,6 +35,12 @@ public:
     /// @return Capture device descriptors, always starting with "default".
     std::vector<hal::AudioDeviceInfo> list_input_devices() const override;
 
+    /// @brief Enumerates ALSA PCM playback devices for Monitor Output selection.
+    std::vector<hal::AudioDeviceInfo> list_output_devices() const override;
+
+    /// @brief Sets the target ALSA playback PCM device ID used on the next `start_output()`.
+    void set_output_device(const std::string& device_id) override { output_device_id_ = device_id; }
+
     /// @brief Opens an ALSA capture stream and starts the reader thread.
     /// @param device_id ALSA PCM device name ("default" when empty).
     /// @param sample_rate Requested sample rate in Hz (clamped to >= 8000).
@@ -65,6 +71,7 @@ public:
 private:
     std::atomic<bool> in_running_{false};
     std::atomic<bool> out_running_{false};
+    std::string output_device_id_{"default"};
     std::thread in_thread_;
     std::thread out_thread_;
 };

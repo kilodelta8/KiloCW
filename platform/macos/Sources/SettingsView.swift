@@ -39,7 +39,7 @@ struct SettingsView: View {
                 Text("KiloCW SETTINGS")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
-                Text("v0.1.7-alpha")
+                Text("v1.0.0-Alpha")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(Color(white: 0.5))
                 Spacer()

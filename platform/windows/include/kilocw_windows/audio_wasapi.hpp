@@ -59,6 +59,12 @@ public:
     /// @return Classified WasapiDeviceDescriptor entries in discovery order.
     std::vector<WasapiDeviceDescriptor> list_classified_input_devices() const;
 
+    /// @brief Enumerates active WASAPI playback (render) endpoints for Monitor Output selection (speakers first).
+    std::vector<hal::AudioDeviceInfo> list_output_devices() const override;
+
+    /// @brief Sets the target WASAPI render endpoint ID used by subsequent `start_output()` calls.
+    void set_output_device(const std::string& device_id) override;
+
     /// @brief Picks the highest-priority capture endpoint:
     ///        1. KiloCW Hub -> 2. 3rd-party rig interface -> 3. USB Audio -> 4. 3.5mm Line-In -> 5. Built-In Mic.
     /// @param devices Candidate endpoints from list_classified_input_devices().
@@ -133,6 +139,8 @@ private:
     std::atomic<bool> output_running_{false};
     std::atomic<bool> output_stop_req_{false};
     std::atomic<bool> output_init_ok_{false};
+    std::string output_device_id_;
+    mutable std::mutex output_dev_mu_;
     std::thread output_thread_;
 
     mutable std::mutex err_mu_;

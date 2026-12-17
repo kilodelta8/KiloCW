@@ -141,7 +141,45 @@ void AlsaAudioHAL::stop_input() {
     }
 }
 
-/// @brief Opens the default ALSA PCM playback stream and starts the sidetone/TX thread.
+/// @brief Enumerates ALSA PCM playback devices for Monitor Output selection.
+std::vector<hal::AudioDeviceInfo> AlsaAudioHAL::list_output_devices() const {
+    std::vector<hal::AudioDeviceInfo> devs;
+    hal::AudioDeviceInfo def{};
+    def.id = "default";
+    def.name = "Default Speakers (ALSA)";
+    def.default_sample_rate = kDefaultSampleRate;
+    def.is_default = true;
+    devs.push_back(def);
+
+#if defined(KILOCW_HAS_ALSA)
+    void** hints = nullptr;
+    if (snd_device_name_hint(-1, "pcm", &hints) == 0 && hints != nullptr) {
+        for (void** n = hints; *n != nullptr; ++n) {
+            char* name = snd_device_name_get_hint(*n, "NAME");
+            char* desc = snd_device_name_get_hint(*n, "DESC");
+            char* ioid = snd_device_name_get_hint(*n, "IOID");
+            const bool is_playback = (ioid == nullptr || std::string(ioid) == "Output");
+            if (name != nullptr && is_playback && std::string(name) != "default" && std::string(name) != "null") {
+                hal::AudioDeviceInfo info{};
+                info.id = name;
+                info.name = desc ? std::string(name) + " — " + desc : std::string(name);
+                for (char& c : info.name) {
+                    if (c == '\n') c = ' ';
+                }
+                info.default_sample_rate = kDefaultSampleRate;
+                devs.push_back(std::move(info));
+            }
+            if (name) std::free(name);
+            if (desc) std::free(desc);
+            if (ioid) std::free(ioid);
+        }
+        snd_device_name_free_hint(hints);
+    }
+#endif
+    return devs;
+}
+
+/// @brief Opens the selected ALSA PCM playback stream and starts the sidetone/TX thread.
 ///
 /// Uses mono float32 PCM, 20 ms latency, and 256-frame writes with -EPIPE XRUN recovery.
 ///
@@ -152,8 +190,11 @@ bool AlsaAudioHAL::start_output(int sample_rate, OutputCallback cb) {
     stop_output();
 #if defined(KILOCW_HAS_ALSA)
     snd_pcm_t* pcm = nullptr;
-    if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) {
-        return false;
+    const std::string dev = output_device_id_.empty() ? "default" : output_device_id_;
+    if (snd_pcm_open(&pcm, dev.c_str(), SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+        if (dev == "default" || snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+            return false;
+        }
     }
 
     // Mono float32, soft resampling enabled, 20 ms target latency.

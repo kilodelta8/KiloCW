@@ -94,7 +94,19 @@ void PulseAudioHAL::stop_input() {
     }
 }
 
-/// @brief Opens a PulseAudio playback stream and starts the sidetone/TX thread.
+/// @brief Returns available PulseAudio / PipeWire playback sinks (default speakers first).
+std::vector<hal::AudioDeviceInfo> PulseAudioHAL::list_output_devices() const {
+    std::vector<hal::AudioDeviceInfo> devs;
+    hal::AudioDeviceInfo def{};
+    def.id = "default";
+    def.name = "Built-in / Default Speakers";
+    def.default_sample_rate = kDefaultSampleRate;
+    def.is_default = true;
+    devs.push_back(def);
+    return devs;
+}
+
+/// @brief Opens a PulseAudio playback stream on the selected sink and starts the sidetone/TX thread.
 ///
 /// Writes 256-frame mono float32 blocks and drains queued audio before closing.
 ///
@@ -110,7 +122,8 @@ bool PulseAudioHAL::start_output(int sample_rate, OutputCallback cb) {
     spec.channels = 1;
 
     int err = 0;
-    pa_simple* s = pa_simple_new(nullptr, "KiloCW", PA_STREAM_PLAYBACK, nullptr, "CW Sidetone",
+    const char* sink = (output_device_id_.empty() || output_device_id_ == "default") ? nullptr : output_device_id_.c_str();
+    pa_simple* s = pa_simple_new(nullptr, "KiloCW", PA_STREAM_PLAYBACK, sink, "CW Sidetone",
                                  &spec, nullptr, nullptr, &err);
     if (!s) {
         return false;

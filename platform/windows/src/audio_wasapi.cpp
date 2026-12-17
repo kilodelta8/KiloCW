@@ -746,6 +746,90 @@ bool WasapiAudioHAL::start_output(int /*sample_rate*/, OutputCallback cb) {
 #endif
 }
 
+void WasapiAudioHAL::set_output_device(const std::string& device_id) {
+    std::lock_guard<std::mutex> lock(output_dev_mu_);
+    output_device_id_ = device_id;
+}
+
+std::vector<hal::AudioDeviceInfo> WasapiAudioHAL::list_output_devices() const {
+    std::vector<hal::AudioDeviceInfo> out;
+#if defined(_WIN32)
+    ScopedComInit com(COINIT_MULTITHREADED);
+    IMMDeviceEnumerator* enumerator = nullptr;
+    if (FAILED(::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                  __uuidof(IMMDeviceEnumerator),
+                                  reinterpret_cast<void**>(&enumerator))) || !enumerator) {
+        return out;
+    }
+
+    std::string default_id;
+    IMMDevice* def_dev = nullptr;
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &def_dev)) && def_dev) {
+        LPWSTR wid = nullptr;
+        if (SUCCEEDED(def_dev->GetId(&wid)) && wid) {
+            default_id = wide_to_utf8(wid);
+            ::CoTaskMemFree(wid);
+        }
+        def_dev->Release();
+    }
+
+    IMMDeviceCollection* coll = nullptr;
+    if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll)) && coll) {
+        UINT count = 0;
+        if (SUCCEEDED(coll->GetCount(&count))) {
+            for (UINT i = 0; i < count; ++i) {
+                IMMDevice* dev = nullptr;
+                if (FAILED(coll->Item(i, &dev)) || !dev) continue;
+                LPWSTR wid = nullptr;
+                std::string id;
+                if (SUCCEEDED(dev->GetId(&wid)) && wid) {
+                    id = wide_to_utf8(wid);
+                    ::CoTaskMemFree(wid);
+                }
+                std::string friendly = id;
+                IPropertyStore* store = nullptr;
+                if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &store)) && store) {
+                    PROPVARIANT pv;
+                    ::PropVariantInit(&pv);
+                    if (SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &pv)) &&
+                        pv.vt == VT_LPWSTR && pv.pwszVal != nullptr) {
+                        friendly = wide_to_utf8(pv.pwszVal);
+                    }
+                    ::PropVariantClear(&pv);
+                    store->Release();
+                }
+                dev->Release();
+
+                hal::AudioDeviceInfo info{};
+                info.id = id;
+                info.name = friendly;
+                info.default_sample_rate = kDefaultSampleRate;
+                info.is_default = (!default_id.empty() && id == default_id);
+                out.push_back(std::move(info));
+            }
+        }
+        coll->Release();
+    }
+    enumerator->Release();
+
+    // Sort built-in speakers ahead of external headphones/headsets so TRRS splitters don't hijack monitor audio.
+    std::stable_sort(out.begin(), out.end(), [](const hal::AudioDeviceInfo& a, const hal::AudioDeviceInfo& b) {
+        auto score = [](const hal::AudioDeviceInfo& d) {
+            std::string lo = d.name;
+            for (char& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool is_hp = (lo.find("headphone") != std::string::npos || lo.find("headset") != std::string::npos);
+            const bool is_spk = (!is_hp && lo.find("speaker") != std::string::npos);
+            if (is_spk) return 0;
+            if (d.is_default && !is_hp) return 1;
+            if (!is_hp) return 2;
+            return 3;
+        };
+        return score(a) < score(b);
+    });
+#endif
+    return out;
+}
+
 void WasapiAudioHAL::stop_output() {
     output_stop_req_.store(true, std::memory_order_release);
     if (output_thread_.joinable()) {
@@ -778,8 +862,22 @@ void WasapiAudioHAL::render_thread_main(OutputCallback cb, void* ready_event) {
         return;
     }
 
+    std::string chosen_out_id;
+    {
+        std::lock_guard<std::mutex> lock(output_dev_mu_);
+        chosen_out_id = output_device_id_;
+    }
+
     IMMDevice* device = nullptr;
-    hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    if (!chosen_out_id.empty() && chosen_out_id != "default") {
+        const std::wstring wid = utf8_to_wide(chosen_out_id);
+        hr = enumerator->GetDevice(wid.c_str(), &device);
+        if (FAILED(hr) || !device) {
+            hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+        }
+    } else {
+        hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    }
     enumerator->Release();
     if (FAILED(hr) || !device) {
         set_error(format_hr("WASAPI GetDefaultAudioEndpoint(eRender) failed", hr));

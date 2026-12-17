@@ -1,8 +1,9 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/AudioBarView.swift
-// @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: Top toolbar for CoreAudio routing, speaker monitor, test tone, pitch snap, keyer popover, and pane toggles.
+// @author: John S. Durham
+// @date: 2026-12-17
+// @description: Top toolbar for CoreAudio input and Monitor Output routing, speaker monitor toggle/volume, test tone, fixed-shape pitch snap, keyer popover, and pane toggles.
+// @andMore: Includes independent Monitor Output picker defaulting to built-in speakers.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -118,6 +119,23 @@ struct AudioBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Live incoming RX audio pass-through to Mac speakers (auto-mutes during active TX; defaults OFF on internal laptop mic)")
+
+                Picker("", selection: Binding(
+                    get: { vm.selectedOutputDeviceID },
+                    set: { vm.selectOutputDevice($0) }
+                )) {
+                    if vm.outputDevices.isEmpty {
+                        Text("Built-in Speakers").tag(UInt32(0))
+                    } else {
+                        ForEach(vm.outputDevices) { dev in
+                            Text(dev.name).tag(dev.deviceID)
+                        }
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 132)
+                .controlSize(.small)
+                .help("Monitor Output Device (defaults to built-in speakers instead of External Headphones when a TRRS splitter is connected)")
 
                 Slider(
                     value: Binding(

@@ -1,8 +1,9 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/MetalWaterfallView.swift
-// @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: 60 fps Metal spectrogram waterfall view, pointer/scroll tuning handler, frequency ruler, and vertical audio meter.
+// @author: John S. Durham
+// @date: 2026-12-17
+// @description: Low-power integrated-GPU Metal spectrogram waterfall view (20 fps event-driven), pointer/scroll tuning handler, frequency ruler, and vertical audio meter.
+// @andMore: Prefers isLowPower Metal device so dual-GPU Intel MacBook Pros stay cool on integrated graphics.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -155,13 +156,18 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
 
     // MARK: - Initialization & Shader Compilation
 
-    /// @brief Initializes the Metal device, compiles `Waterfall.metal` (with embedded fallback), builds the render pipeline,
-    ///        and allocates the R32Float ring-buffer texture pre-filled with `-96 dBFS` silence.
-    /// @param mtkView Target `MTKView` configured for 60 fps `.bgra8Unorm` rendering.
-    /// @param buffer Shared `WaterfallBuffer` drained on each `draw(in:)` frame.
+    /// @brief Selects a low-power integrated Metal GPU when present so dual-GPU Intel Macs never wake the discrete GPU.
+    static func selectLowPowerDevice() -> MTLDevice? {
+        return MTLCopyAllDevices().first(where: { $0.isLowPower }) ?? MTLCreateSystemDefaultDevice()
+    }
+
+    /// @brief Initializes the low-power Metal device, compiles `Waterfall.metal`, builds the render pipeline,
+    ///        and configures event-driven 20 fps rendering (`isPaused = true`, `enableSetNeedsDisplay = true`).
+    /// @param mtkView Target `MTKView`.
+    /// @param buffer Shared `WaterfallBuffer` drained on each demand-driven `draw(in:)` call.
     /// @return Initialized renderer, or `nil` if Metal initialization or shader compilation fails.
     init?(mtkView: MTKView, buffer: WaterfallBuffer) {
-        guard let device = mtkView.device ?? MTLCreateSystemDefaultDevice(),
+        guard let device = mtkView.device ?? Self.selectLowPowerDevice(),
               let queue = device.makeCommandQueue() else {
             return nil
         }
@@ -171,9 +177,10 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
         mtkView.device = device
         mtkView.colorPixelFormat = .bgra8Unorm
         mtkView.clearColor = MTLClearColor(red: 0.025, green: 0.035, blue: 0.06, alpha: 1.0)
-        mtkView.preferredFramesPerSecond = 60
-        mtkView.isPaused = false
-        mtkView.enableSetNeedsDisplay = false
+        // Event-driven 20 fps cap: redraws only when new FFT rows arrive or tuning/hover state changes.
+        mtkView.preferredFramesPerSecond = 20
+        mtkView.isPaused = true
+        mtkView.enableSetNeedsDisplay = true
 
         // Prefer bundled Waterfall.metal source so CLI builds work without precompiling a .metallib in Xcode.
         let library: MTLLibrary
@@ -355,14 +362,19 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
         Coordinator()
     }
 
-    /// @brief Instantiates `InteractiveWaterfallMTKView`, attaches `WaterfallRenderer`, and wires pointer callbacks.
+    /// @brief Instantiates `InteractiveWaterfallMTKView` on the low-power Metal device, attaches `WaterfallRenderer`,
+    ///        and wires demand-driven redraws on incoming FFT rows and pointer events.
     /// @param context Representable context supplying the coordinator.
     /// @return Configured `InteractiveWaterfallMTKView`.
     func makeNSView(context: Context) -> InteractiveWaterfallMTKView {
-        let view = InteractiveWaterfallMTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        let view = InteractiveWaterfallMTKView(frame: .zero, device: WaterfallRenderer.selectLowPowerDevice())
         if let renderer = WaterfallRenderer(mtkView: view, buffer: buffer) {
             context.coordinator.renderer = renderer
             view.delegate = renderer
+        }
+        buffer.onRowsPushed = { [weak view] in
+            guard let v = view else { return }
+            v.setNeedsDisplay(v.bounds)
         }
         view.onSelectFrequency = onSelectFrequency
         view.onNudgeFrequency = onNudgeFrequency
@@ -371,17 +383,26 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
                 hoverFreqHz = hz
             }
         }
+        view.setNeedsDisplay(view.bounds)
         return view
     }
 
-    /// @brief Propagates updated SwiftUI state (lock frequency, hover cursor, key-down, palette) into the Metal renderer.
+    /// @brief Propagates updated SwiftUI state into the Metal renderer and requests a redraw only when values change.
     /// @param nsView Live `InteractiveWaterfallMTKView` instance.
     /// @param context Representable context holding the renderer coordinator.
     func updateNSView(_ nsView: InteractiveWaterfallMTKView, context: Context) {
-        context.coordinator.renderer?.lockFreqHz = lockFreqHz
-        context.coordinator.renderer?.hoverFreqHz = hoverFreqHz
-        context.coordinator.renderer?.keyDown = keyDown
-        context.coordinator.renderer?.colorMapIndex = colorMapIndex
+        guard let r = context.coordinator.renderer else { return }
+        let changed = (r.lockFreqHz != lockFreqHz) ||
+            (r.hoverFreqHz != hoverFreqHz) ||
+            (r.keyDown != keyDown) ||
+            (r.colorMapIndex != colorMapIndex)
+        if changed {
+            r.lockFreqHz = lockFreqHz
+            r.hoverFreqHz = hoverFreqHz
+            r.keyDown = keyDown
+            r.colorMapIndex = colorMapIndex
+            nsView.setNeedsDisplay(nsView.bounds)
+        }
     }
 }
 

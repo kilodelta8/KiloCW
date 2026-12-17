@@ -35,6 +35,12 @@ public:
     /// @return Single-element vector for the server default input.
     std::vector<hal::AudioDeviceInfo> list_input_devices() const override;
 
+    /// @brief Enumerates available PulseAudio / PipeWire playback sinks for Monitor Output selection.
+    std::vector<hal::AudioDeviceInfo> list_output_devices() const override;
+
+    /// @brief Sets the target PulseAudio / PipeWire sink name used on the next `start_output()`.
+    void set_output_device(const std::string& device_id) override { output_device_id_ = device_id; }
+
     /// @brief Opens a PulseAudio record stream and starts the capture thread.
     /// @param device_id Source name (empty or "default" uses the server default).
     /// @param sample_rate Requested sample rate in Hz (clamped to >= 8000).
@@ -65,6 +71,7 @@ public:
 private:
     std::atomic<bool> in_running_{false};
     std::atomic<bool> out_running_{false};
+    std::string output_device_id_{"default"};
     std::thread in_thread_;
     std::thread out_thread_;
 };

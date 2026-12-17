@@ -1,14 +1,19 @@
 #---------------------------------------------
 # @file: platform/linux/CMakeLists.txt
-# @author: John Durham (KD8UFZ)
-# @date: 2026-12-06
-# @description: CMake build configuration for the Linux native KiloCW executable with ALSA, PulseAudio, and POSIX serial HAL.
+# @author: John S. Durham
+# @date: 2026-12-17
+# @description: CMake build configuration for the Linux native KiloCW executable with required GTK4 GUI, ALSA, PulseAudio, and POSIX serial HAL.
+# @andMore: Fails configure when KILOCW_BUILD_LINUX_GUI=ON and gtk4 is missing so CI never emits a headless CLI .deb.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
 # Copyright (c) 2026 John Durham (KD8UFZ)
 
 find_package(Threads REQUIRED)
-find_package(PkgConfig QUIET)
+if(KILOCW_BUILD_LINUX_GUI)
+    find_package(PkgConfig REQUIRED)
+else()
+    find_package(PkgConfig QUIET)
+endif()
 
 add_executable(kilocw
     src/audio_alsa.cpp
@@ -45,7 +50,11 @@ if(PkgConfig_FOUND)
         target_link_libraries(kilocw PRIVATE ${PULSE_SIMPLE_LIBRARIES})
     endif()
 
-    pkg_check_modules(GTK4 QUIET gtk4)
+    if(KILOCW_BUILD_LINUX_GUI)
+        pkg_check_modules(GTK4 REQUIRED gtk4)
+    else()
+        pkg_check_modules(GTK4 QUIET gtk4)
+    endif()
     if(GTK4_FOUND)
         target_compile_definitions(kilocw PRIVATE KILOCW_HAS_GTK4=1)
         target_include_directories(kilocw PRIVATE ${GTK4_INCLUDE_DIRS})

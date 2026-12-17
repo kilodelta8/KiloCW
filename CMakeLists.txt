@@ -1,8 +1,9 @@
 #---------------------------------------------
 # @file: CMakeLists.txt
-# @author: John Durham (KD8UFZ)
-# @date: 2026-12-06
-# @description: Root CMake build configuration for KiloCW core library, unit tests, and Linux native target.
+# @author: John S. Durham
+# @date: 2026-12-17
+# @description: Root CMake build configuration for KiloCW core library, unit tests, and native platform targets.
+# @andMore: Exposes KILOCW_BUILD_LINUX_GUI to require GTK4 on Linux desktop builds.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
 # Copyright (c) 2026 John Durham (KD8UFZ)
@@ -15,7 +16,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
 endif()
 
-project(KiloCW VERSION 0.1.7 LANGUAGES C CXX)
+project(KiloCW VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +24,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KILOCW_BUILD_TESTS "Build core C++20 unit and integration tests" ON)
 option(KILOCW_BUILD_LINUX "Build Linux native target (ALSA/PulseAudio + POSIX serial)" OFF)
+option(KILOCW_BUILD_LINUX_GUI "Require native GTK4 desktop GUI when building on Linux" ON)
 option(KILOCW_BUILD_WINDOWS "Build native Windows Win32/Direct2D/WASAPI desktop application" ${WIN32})
 
 if(KILOCW_BUILD_TESTS)

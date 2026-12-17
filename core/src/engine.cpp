@@ -486,7 +486,7 @@ KeyerStatus KiloCWEngine::keyer_status() const {
         s.profile_id = "kilocw_native";
         s.profile_name = "KiloCW Keyer (Simulated TRS-USB)";
         s.device_path = "sim://kilocw-usb-keyer";
-        s.firmware_banner = "KILOCW-SIM v0.0.2";
+        s.firmware_banner = "KILOCW-SIM v1.0.0-Alpha";
         s.paired_audio_hint = "KiloCW";
         s.has_integrated_trs_audio = true;
     } else {

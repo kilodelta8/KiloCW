@@ -1,8 +1,9 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/CoreAudioManager.swift
-// @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: CoreAudio device enumeration, 5-tier source classification, hot-plug listeners, AUHAL RX capture, and output-only AVAudioEngine rendering.
+// @author: John S. Durham
+// @date: 2026-12-17
+// @description: CoreAudio input/output enumeration, 5-tier source classification, hot-plug listeners, AUHAL RX capture, and tear-down output AVAudioEngine rendering.
+// @andMore: Defaults Monitor Output to built-in speakers over External Headphones when a TRRS splitter is attached.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -91,6 +92,17 @@ struct AudioInputDevice: Identifiable, Hashable {
     }
 }
 
+/// @brief Descriptor for an available macOS CoreAudio output device used by the Monitor Output selector.
+struct AudioOutputDevice: Identifiable, Hashable {
+    let deviceID: AudioDeviceID
+    let uid: String
+    let name: String
+    let sampleRate: Double
+    let isBuiltInSpeakers: Bool
+    let isExternalHeadphones: Bool
+    var id: AudioDeviceID { deviceID }
+}
+
 /// @brief Real-time audio-thread state container for the standalone CoreAudio `AUHAL` input callback.
 ///        Pre-allocates interleaved 32-bit Float render storage and mono downmix scratch space so steady-state
 ///        `AudioUnitRender` callbacks perform zero heap allocations.
@@ -156,11 +168,12 @@ private final class AUHALInputContext {
 final class CoreAudioManager {
     // MARK: - Audio Pipelines (Output-Only AVAudioEngine + Standalone AUHAL Input)
 
-    /// @brief Output-only `AVAudioEngine` (`AVAudioSourceNode` -> `mainMixerNode` -> `outputNode`)
-    ///        for TX sidetone and RX speaker monitor; never touches `inputNode`.
-    private let outputEngine = AVAudioEngine()
+    /// @brief Output-only `AVAudioEngine` created on demand and torn down completely when `Mon` is OFF and TX/Test are idle.
+    private var outputEngine: AVAudioEngine?
     /// @brief Pull-mode render node invoking `kilocw_render_tx_audio` on the CoreAudio IO thread.
     private var sourceNode: AVAudioSourceNode?
+    /// @brief Active CoreAudio output `AudioDeviceID` bound to `outputEngine`.
+    private var activeOutputDeviceID: AudioDeviceID = 0
     /// @brief Tracks whether `outputEngine` is currently running.
     private var outputRunning = false
 
@@ -494,6 +507,121 @@ final class CoreAudioManager {
         return devID
     }
 
+    /// @brief Queries macOS for the current system default output `AudioDeviceID`.
+    static func defaultOutputDeviceID() -> AudioDeviceID {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var devID: AudioDeviceID = 0
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &devID)
+        return devID
+    }
+
+    /// @brief Returns total output channels reported by `kAudioDevicePropertyStreamConfiguration` on output scope.
+    private static func outputChannelCount(deviceID: AudioDeviceID) -> Int {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var propSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &propSize) == noErr,
+              propSize > 0 else {
+            return 0
+        }
+        let rawPtr = UnsafeMutableRawPointer.allocate(byteCount: Int(propSize), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { rawPtr.deallocate() }
+        guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &propSize, rawPtr) == noErr else {
+            return 0
+        }
+        let abl = UnsafeMutableAudioBufferListPointer(rawPtr.assumingMemoryBound(to: AudioBufferList.self))
+        return abl.reduce(0) { $0 + Int($1.mNumberChannels) }
+    }
+
+    /// @brief Reads `kAudioDevicePropertyDataSource` on the output scope (e.g., `'ispk'` vs `'hdpn'`).
+    private static func getOutputDataSource(deviceID: AudioDeviceID) -> UInt32 {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &addr) else { return 0 }
+        var source: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        _ = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &source)
+        return source
+    }
+
+    /// @brief Enumerates all macOS CoreAudio output devices, putting built-in speakers first.
+    static func listOutputDevices() -> [AudioOutputDevice] {
+        var propSize: UInt32 = 0
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize) == noErr,
+              propSize > 0 else {
+            return []
+        }
+        let count = Int(propSize) / MemoryLayout<AudioDeviceID>.size
+        var ids = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize, &ids) == noErr else {
+            return []
+        }
+
+        let fourCCInternalSpeaker: UInt32 = 0x6973706B  // 'ispk'
+        let fourCCHeadphones: UInt32      = 0x6864706E  // 'hdpn'
+
+        var results: [AudioOutputDevice] = []
+        for id in ids {
+            guard outputChannelCount(deviceID: id) > 0 else { continue }
+            let rawName = getStringProperty(deviceID: id, selector: kAudioObjectPropertyName) ?? "Output \(id)"
+            let uid = getStringProperty(deviceID: id, selector: kAudioDevicePropertyDeviceUID) ?? "\(id)"
+            let sr = getNominalSampleRate(deviceID: id) ?? 48000.0
+            let transport = getTransportType(deviceID: id)
+            let outSource = getOutputDataSource(deviceID: id)
+            let lower = rawName.lowercased()
+
+            let isHeadphones = (outSource == fourCCHeadphones) || lower.contains("headphone") || lower.contains("headset")
+            let isBuiltInSpeakers = !isHeadphones && (
+                (transport == kAudioDeviceTransportTypeBuiltIn && (outSource == fourCCInternalSpeaker || lower.contains("speaker") || lower.contains("built-in"))) ||
+                lower.contains("macbook") || lower.contains("imac speakers") || lower.contains("mac mini speakers") || lower.contains("mac studio speakers")
+            )
+
+            results.append(AudioOutputDevice(
+                deviceID: id,
+                uid: uid,
+                name: rawName,
+                sampleRate: sr,
+                isBuiltInSpeakers: isBuiltInSpeakers,
+                isExternalHeadphones: isHeadphones
+            ))
+        }
+
+        // Order built-in speakers first so TRRS headphone splitters do not hijack default monitor playback.
+        return results.sorted { lhs, rhs in
+            if lhs.isBuiltInSpeakers != rhs.isBuiltInSpeakers { return lhs.isBuiltInSpeakers }
+            if lhs.isExternalHeadphones != rhs.isExternalHeadphones { return !lhs.isExternalHeadphones }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    /// @brief Picks the preferred Monitor Output device (Built-in Speakers > non-headphone system default > first device).
+    static func preferredMonitorOutputDevice(from devices: [AudioOutputDevice]) -> AudioOutputDevice? {
+        if let speakers = devices.first(where: { $0.isBuiltInSpeakers }) {
+            return speakers
+        }
+        let sysDefault = defaultOutputDeviceID()
+        if let def = devices.first(where: { $0.deviceID == sysDefault && !$0.isExternalHeadphones }) {
+            return def
+        }
+        return devices.first(where: { $0.deviceID == sysDefault }) ?? devices.first
+    }
+
     /// @brief Reads `kAudioDevicePropertyDataSource` on the input scope to distinguish `'imic'`, `'emic'`, and `'line'`.
     /// @param deviceID Target CoreAudio device ID.
     /// @return FourCC data source code, or `0` if unsupported by the device.
@@ -563,18 +691,39 @@ final class CoreAudioManager {
 
     // MARK: - Output Engine (TX Sidetone & Live RX Speaker Pass-Through)
 
-    /// @brief Starts the `AVAudioEngine` output pipeline with an `AVAudioSourceNode` pulling mono Float32 samples
-    ///        from `kilocw_render_tx_audio` (mixes TX sidetone, test tone, and RX speaker pass-through).
-    /// @return `true` if output audio started (or was already running); `false` on initialization failure.
-    func startOutput() -> Bool {
-        if outputRunning { return true }
+    /// @brief Starts an output-only `AVAudioEngine` bound to `deviceID` (preferring built-in speakers when `0`).
+    /// @param deviceID Target CoreAudio output `AudioDeviceID`, or `0` to pick built-in speakers / default output.
+    /// @return `true` if output audio started cleanly; `false` on initialization failure.
+    func startOutput(deviceID: AudioDeviceID = 0) -> Bool {
+        let targetOutID: AudioDeviceID = (deviceID != 0)
+            ? deviceID
+            : (Self.preferredMonitorOutputDevice(from: Self.listOutputDevices())?.deviceID ?? Self.defaultOutputDeviceID())
+
+        if outputRunning && activeOutputDeviceID == targetOutID {
+            return true
+        }
+        stopOutput()
         guard let handle = engineHandle else { return false }
 
         var objcError: NSError?
         var started = false
         let noObjCException = KiloCWTryCatchObjC({
-            let mainMixer = self.outputEngine.mainMixerNode
-            let outFormat = self.outputEngine.outputNode.outputFormat(forBus: 0)
+            let engine = AVAudioEngine()
+            // Bind output AudioUnit to the selected CoreAudio output device BEFORE querying output format.
+            if targetOutID != 0, let outUnit = engine.outputNode.audioUnit {
+                var devID = targetOutID
+                _ = AudioUnitSetProperty(
+                    outUnit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    kAudioUnitScope_Global,
+                    0,
+                    &devID,
+                    UInt32(MemoryLayout<AudioDeviceID>.size)
+                )
+            }
+
+            let mainMixer = engine.mainMixerNode
+            let outFormat = engine.outputNode.outputFormat(forBus: 0)
             let sr = outFormat.sampleRate > 0 ? outFormat.sampleRate : 48000.0
             guard let monoFormat = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
@@ -595,16 +744,22 @@ final class CoreAudioManager {
                 return noErr
             }
 
-            self.sourceNode = node
-            self.outputEngine.attach(node)
-            self.outputEngine.connect(node, to: mainMixer, format: monoFormat)
-            self.outputEngine.prepare()
+            engine.attach(node)
+            engine.connect(node, to: mainMixer, format: monoFormat)
+            engine.prepare()
 
             do {
-                try self.outputEngine.start()
+                try engine.start()
+                self.outputEngine = engine
+                self.sourceNode = node
+                self.activeOutputDeviceID = targetOutID
                 self.outputRunning = true
                 started = true
             } catch {
+                engine.stop()
+                engine.reset()
+                self.outputEngine = nil
+                self.sourceNode = nil
                 self.outputRunning = false
                 started = false
             }
@@ -612,22 +767,29 @@ final class CoreAudioManager {
 
         if !noObjCException {
             NSLog("KiloCW CoreAudio Output ObjC exception: %@", objcError?.localizedDescription ?? "unknown")
+            outputEngine = nil
+            sourceNode = nil
             outputRunning = false
             return false
         }
         return started
     }
 
-    /// @brief Stops `outputEngine` and detaches the `AVAudioSourceNode`.
+    /// @brief Tears down `outputEngine` completely, releasing the `AVAudioSourceNode` and CoreAudio IO proc.
     func stopOutput() {
-        guard outputRunning else { return }
+        guard outputEngine != nil || outputRunning else { return }
         _ = KiloCWTryCatchObjC({
-            self.outputEngine.stop()
-            if let node = self.sourceNode {
-                self.outputEngine.detach(node)
-                self.sourceNode = nil
+            if let engine = self.outputEngine {
+                engine.stop()
+                if let node = self.sourceNode {
+                    engine.detach(node)
+                }
+                engine.reset()
             }
         }, nil)
+        sourceNode = nil
+        outputEngine = nil
+        activeOutputDeviceID = 0
         outputRunning = false
     }
 

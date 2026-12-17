@@ -1,27 +1,31 @@
 <!DOCTYPE html>
 <!--
   @file        docs/index.html
-  @author      John S. Durham (KD8UFZ)
-  @date        2026-12-10
-  @description Dark-theme GitHub Pages landing page for KiloCW linking to the Doxygen API reference, downloads, and OrdnanceOS ecosystem.
+  @author      John S. Durham
+  @date        2026-12-17
+  @description Dark-theme GitHub Pages landing page for KiloCW v1.0.0-Alpha with top-of-viewport warning banner, Alpha Testing Guide link, Doxygen API reference, and OrdnanceOS ecosystem links.
+  @andMore     Matches the matte-black (#000000) and olive-drab (#556B2F) OrdnanceOS palette.
   @license     SPDX-License-Identifier: GPL-3.0-or-later
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>KiloCW — Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</title>
+  <title>KiloCW v1.0.0-Alpha — Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</title>
   <link rel="icon" type="image/png" href="./assets/icon.png" />
   <style>
     :root {
-      --bg: #0e1211;
-      --surface: #161b19;
-      --surface-alt: #1d2320;
-      --border: #2c3526;
-      --olive: #6a784b;
-      --olive-dark: #4e5936;
+      --bg: #000000;
+      --surface: #0d100e;
+      --surface-alt: #151a16;
+      --border: #2f3b1f;
+      --olive: #556B2F;
+      --olive-bright: #6e8a3d;
       --brass: #c6a961;
       --brass-bright: #e3ca87;
+      --warn-bg: #160908;
+      --warn-border: #d9412b;
+      --warn-accent: #f2a93b;
       --text: #e6ece8;
       --muted: #9aa79f;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -32,7 +36,7 @@
 
     body {
       margin: 0;
-      background: radial-gradient(circle at top center, #18201b 0%, var(--bg) 55%);
+      background: var(--bg);
       color: var(--text);
       font-family: var(--sans);
       line-height: 1.6;
@@ -41,9 +45,41 @@
     a { color: var(--brass-bright); text-decoration: none; }
     a:hover { text-decoration: underline; }
 
+    /* High-visibility alpha warning banner at the very top of the viewport */
+    .alpha-warning-banner {
+      width: 100%;
+      background: var(--warn-bg);
+      border-top: 3px solid var(--warn-border);
+      border-bottom: 3px solid var(--warn-accent);
+      padding: 16px 20px;
+      text-align: center;
+    }
+
+    .alpha-warning-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+    }
+
+    .alpha-warning-title {
+      margin: 0 0 6px;
+      font-family: var(--mono);
+      font-size: 1rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #ff6b57;
+    }
+
+    .alpha-warning-text {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 600;
+      color: #f7e6c4;
+    }
+
     header {
       border-bottom: 1px solid var(--border);
-      background: rgba(14, 18, 17, 0.9);
+      background: rgba(0, 0, 0, 0.94);
       backdrop-filter: blur(8px);
       position: sticky;
       top: 0;
@@ -81,6 +117,7 @@
       align-items: center;
       gap: 18px;
       font-size: 0.92rem;
+      flex-wrap: wrap;
     }
 
     .nav-links a {
@@ -93,10 +130,25 @@
       color: var(--brass-bright);
     }
 
+    .nav-links a.tester-pill {
+      color: #000000;
+      background: var(--warn-accent);
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+    }
+
+    .nav-links a.tester-pill:hover {
+      background: #ffc160;
+      text-decoration: none;
+    }
+
     main {
       max-width: 1040px;
       margin: 0 auto;
-      padding: 48px 20px 72px;
+      padding: 36px 20px 72px;
     }
 
     .hero {
@@ -107,7 +159,8 @@
       padding: 32px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-left: 4px solid var(--olive);
+      border-radius: 12px;
     }
 
     .hero img.logo {
@@ -157,11 +210,23 @@
     .btn.primary {
       background: var(--olive);
       border-color: var(--olive);
-      color: #0b0e0c;
+      color: #ffffff;
     }
 
     .btn.primary:hover {
-      background: #7c8b59;
+      background: var(--olive-bright);
+      text-decoration: none;
+    }
+
+    .btn.tester {
+      background: var(--warn-accent);
+      border-color: var(--warn-accent);
+      color: #000000;
+      font-weight: 700;
+    }
+
+    .btn.tester:hover {
+      background: #ffc160;
       text-decoration: none;
     }
 
@@ -240,6 +305,13 @@
   </style>
 </head>
 <body>
+  <div class="alpha-warning-banner" role="alert">
+    <div class="alpha-warning-inner">
+      <p class="alpha-warning-title">WARNING &mdash; ALPHA SOFTWARE / USE AT YOUR OWN RISK</p>
+      <p class="alpha-warning-text">This software is a work in progress therefor there is currently no guarantee and you install/use it at your own risk.</p>
+    </div>
+  </div>
+
   <header>
     <nav class="nav">
       <div class="brand">
@@ -247,6 +319,7 @@
         <span>KiloCW</span>
       </div>
       <div class="nav-links">
+        <a href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md" class="tester-pill">Alpha Testing Guide</a>
         <a href="./api/index.html" class="active">API Reference</a>
         <a href="https://github.com/kilodelta8/KiloCW/releases">Releases</a>
         <a href="https://github.com/kilodelta8/KiloCW">GitHub</a>
@@ -259,13 +332,14 @@
     <section class="hero">
       <img class="logo" src="./assets/icon.png" alt="KiloCW Emblem" />
       <div>
-        <p class="eyebrow">OrdnanceOS Ecosystem &middot; GPL-3.0-or-later</p>
+        <p class="eyebrow">v1.0.0-Alpha &middot; OrdnanceOS Ecosystem &middot; GPL-3.0-or-later</p>
         <h1>Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</h1>
         <p class="lead">
           Zero-dependency C++20 DSP core with native desktop front-ends for macOS (SwiftUI + Metal + CoreAudio AUHAL),
           Linux (GTK4 + ALSA/PulseAudio + CLI), and Windows 10/11 (Win32 + Direct2D + WASAPI).
         </p>
         <div class="actions">
+          <a class="btn tester" href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Test KiloCW v1.0.0-Alpha</a>
           <a class="btn primary" href="./api/index.html">Browse API Reference</a>
           <a class="btn" href="https://github.com/kilodelta8/KiloCW/releases">Download Releases</a>
           <a class="btn" href="https://github.com/kilodelta8/KiloCW/blob/main/hardware/kilocw-keyer/README.md">ESP32-S3 Keyer Hub</a>
@@ -284,8 +358,8 @@
       <article class="card">
         <h2>Native Audio &amp; GPU UI</h2>
         <p>
-          5-tier audio input auto-start, live speaker monitor with TX auto-mute, click-to-lock waterfall reticle,
-          multi-line ProSign chat bubbles, smart RST stepping, and PDF transcript export.
+          5-tier audio input auto-start, independent Monitor Output device selector, low-power integrated GPU Metal
+          rendering, click-to-lock waterfall reticle, multi-line ProSign chat bubbles, and smart RST stepping.
         </p>
       </article>
       <article class="card">
@@ -304,7 +378,7 @@
 
   <footer>
     <span>Copyright &copy; 2026 John S. Durham (KD8UFZ). Licensed under GPL-3.0-or-later.</span>
-    <span><a href="./api/index.html">Doxygen API Docs</a> &middot; <a href="https://kilodelta8.github.io/OrdnanceOS/">OrdnanceOS</a></span>
+    <span><a href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Alpha Testing Guide</a> &middot; <a href="./api/index.html">Doxygen API Docs</a> &middot; <a href="https://kilodelta8.github.io/OrdnanceOS/">OrdnanceOS</a></span>
   </footer>
 </body>
 </html>

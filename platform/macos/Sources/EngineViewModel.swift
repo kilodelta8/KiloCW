@@ -1,8 +1,9 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/EngineViewModel.swift
-// @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: Central MainActor SwiftUI ViewModel bridging libkilocw_core (C++20 DSP/keyer/ADIF), CoreAudioManager, SerialHotPlugMonitor, and Metal waterfall state at 60 Hz.
+// @author: John S. Durham
+// @date: 2026-12-17
+// @description: MainActor SwiftUI ViewModel bridging libkilocw_core, CoreAudio input/output routing, IOKit keyer hot-plug, 15 Hz throttled UI telemetry, and ADIF 3.1.4 logging.
+// @andMore: Tears down output audio graph when Mon is OFF and TX/Test are idle; rate-limits SwiftUI meter/SNR/WPM publishes to 15 Hz.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -176,6 +177,8 @@ final class WaterfallBuffer {
     private let lock = NSLock()
     /// @brief Contiguous flat buffer of pending dBFS rows awaiting upload to the GPU texture.
     private var pendingRows: [Float] = []
+    /// @brief Demand-driven redraw hook invoked on the main thread when new FFT rows are queued.
+    var onRowsPushed: (() -> Void)?
 
     /// @brief Appends `count` contiguous FFT rows into the pending upload buffer, capping backlog at `rows * bins`.
     /// @param flatRows Source array containing at least `count * bins` dBFS floats.
@@ -190,6 +193,7 @@ final class WaterfallBuffer {
             pendingRows.removeFirst(pendingRows.count - maxFloats)
         }
         lock.unlock()
+        onRowsPushed?()
     }
 
     /// @brief Atomically swaps out and returns all pending FFT floats for immediate Metal texture upload.
@@ -227,6 +231,14 @@ final class EngineViewModel: ObservableObject {
     @Published var inputDevices: [AudioInputDevice] = []
     /// @brief Active CoreAudio `AudioDeviceID` selected for RX capture (`0` when none available).
     @Published var selectedDeviceID: AudioDeviceID = 0
+    /// @brief Currently enumerated macOS CoreAudio output devices for Monitor Output selection.
+    @Published var outputDevices: [AudioOutputDevice] = []
+    /// @brief Active CoreAudio `AudioDeviceID` selected for Monitor Output (defaults to Built-in Speakers).
+    @Published var selectedOutputDeviceID: AudioDeviceID = 0
+    /// @brief Prevents hot-plug refresh from overriding an explicit manual Monitor Output selection while that device remains present.
+    private var userManuallySelectedOutput: Bool = false
+    /// @brief Timestamp of the last 15 Hz `@MainActor` telemetry/meter publish (`ProcessInfo.systemUptime`).
+    private var lastTelemetryPublishTime: TimeInterval = 0
     /// @brief 5-tier smart classification of the active input source (or simulated KiloCW Hub).
     @Published var activeAudioSourceClass: AudioSourceClass = .builtInTrrs
     /// @brief Concise priority badge text rendered beside the CoreAudio picker in `AudioBarView`.
@@ -507,6 +519,7 @@ final class EngineViewModel: ObservableObject {
 
         // Initial hardware enumeration, auto-probing, clock sync, and logbook hydration.
         refreshAudioDevices()
+        refreshOutputDevices()
         refreshSerialPortsAndAutoProbe()
         updateDerivedBand()
         refreshUtcClock()
@@ -518,6 +531,7 @@ final class EngineViewModel: ObservableObject {
         audioManager.startDeviceChangeMonitoring { [weak self] in
             Task { @MainActor in
                 self?.refreshAudioDevices(autoRouteKiloCw: true)
+                self?.refreshOutputDevices()
             }
         }
         serialMonitor.start { [weak self] in
@@ -526,14 +540,14 @@ final class EngineViewModel: ObservableObject {
             }
         }
 
-        // Start sidetone output immediately (renders silence when idle; ObjC exception-guarded).
-        outputAudioActive = audioManager.startOutput()
+        // Start output engine on demand only when Mon ON, Test ON, or TX is active (keeps idle CPU/heat low).
+        syncOutputEngineLifecycle()
 
         // Defer live CoreAudio input start out of init() into performDeferredStartupAudioAutoStart()
         // (called from ContentView.task) so macOS 15 renders the window before prompting for mic access.
 
-        // Add to .common mode so 60 Hz polling keeps running during menu and slider tracking.
-        uiTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        // 20 Hz poll drains FFT rows for demand-driven Metal waterfall; UI meter/SNR/WPM publishes are capped to 15 Hz.
+        uiTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.pollEngine()
             }
@@ -948,14 +962,54 @@ final class EngineViewModel: ObservableObject {
         setSpeakerMonitorEnabled(shouldMonitor)
     }
 
-    /// @brief Enables or disables RX speaker pass-through and starts output audio if needed.
-    /// @param enabled `true` to route incoming RX audio to speakers; `false` to mute pass-through.
+    /// @brief Enumerates CoreAudio output devices and defaults Monitor Output to built-in speakers rather than External Headphones.
+    func refreshOutputDevices() {
+        let devs = CoreAudioManager.listOutputDevices()
+        outputDevices = devs
+        guard !devs.isEmpty else {
+            selectedOutputDeviceID = 0
+            return
+        }
+        let stillPresent = devs.contains(where: { $0.deviceID == selectedOutputDeviceID })
+        if !userManuallySelectedOutput || !stillPresent || selectedOutputDeviceID == 0 {
+            if let preferred = CoreAudioManager.preferredMonitorOutputDevice(from: devs) {
+                let changed = (selectedOutputDeviceID != preferred.deviceID)
+                selectedOutputDeviceID = preferred.deviceID
+                if changed && outputAudioActive {
+                    outputAudioActive = audioManager.startOutput(deviceID: selectedOutputDeviceID)
+                }
+            }
+        }
+    }
+
+    /// @brief Selects a Monitor Output device and rebinds playback immediately if output audio is running.
+    func selectOutputDevice(_ deviceID: AudioDeviceID) {
+        userManuallySelectedOutput = true
+        selectedOutputDeviceID = deviceID
+        if outputAudioActive {
+            outputAudioActive = audioManager.startOutput(deviceID: deviceID)
+        }
+    }
+
+    /// @brief Starts or completely tears down the output AVAudioEngine graph based on whether Mon, Test, or TX needs audio output.
+    private func syncOutputEngineLifecycle() {
+        let needOutput = isSpeakerMonitorOn || isTestSignalOn || isTxTransmitting || kilocw_tx_is_transmitting(handle)
+        if needOutput {
+            if !outputAudioActive {
+                outputAudioActive = audioManager.startOutput(deviceID: selectedOutputDeviceID)
+            }
+        } else if outputAudioActive {
+            audioManager.stopOutput()
+            outputAudioActive = false
+        }
+    }
+
+    /// @brief Enables or disables RX speaker pass-through, tearing down the output audio graph completely when OFF (and TX/Test idle).
+    /// @param enabled `true` to route incoming RX audio to speakers; `false` to disable pass-through and tear down the monitor graph.
     func setSpeakerMonitorEnabled(_ enabled: Bool) {
         isSpeakerMonitorOn = enabled
         kilocw_set_speaker_monitor_enabled(handle, enabled)
-        if enabled && !outputAudioActive {
-            outputAudioActive = audioManager.startOutput()
-        }
+        syncOutputEngineLifecycle()
     }
 
     /// @brief Toggles live incoming RX speaker pass-through ON/OFF.
@@ -995,7 +1049,7 @@ final class EngineViewModel: ObservableObject {
             refreshAudioDevices(autoRouteKiloCw: true)
         }
         if isSpeakerMonitorOn && !outputAudioActive {
-            outputAudioActive = audioManager.startOutput()
+            syncOutputEngineLifecycle()
         }
         switch audioManager.startInput(deviceID: selectedDeviceID) {
         case .success:
@@ -1180,9 +1234,7 @@ final class EngineViewModel: ObservableObject {
             configureTestSignalPitch(testSignalFreqHz)
         }
         kilocw_set_test_signal_enabled(handle, enabled)
-        if enabled && !outputAudioActive {
-            outputAudioActive = audioManager.startOutput()
-        }
+        syncOutputEngineLifecycle()
     }
 
     /// @brief Toggles the synthetic offline CW test signal ON/OFF.
@@ -1357,9 +1409,10 @@ final class EngineViewModel: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if !outputAudioActive {
-            outputAudioActive = audioManager.startOutput()
+            outputAudioActive = audioManager.startOutput(deviceID: selectedOutputDeviceID)
         }
         _ = trimmed.withCString { kilocw_tx_enqueue_line(handle, $0) }
+        isTxTransmitting = true
         refreshTxQueueSnapshot()
     }
 
@@ -1369,15 +1422,18 @@ final class EngineViewModel: ObservableObject {
         guard isTextTxUnlocked else { return }
         guard let ascii = ch.asciiValue else { return }
         if !outputAudioActive {
-            outputAudioActive = audioManager.startOutput()
+            outputAudioActive = audioManager.startOutput(deviceID: selectedOutputDeviceID)
         }
         _ = kilocw_tx_append_live_char(handle, CChar(bitPattern: ascii))
+        isTxTransmitting = true
         refreshTxQueueSnapshot()
     }
 
     /// @brief Immediately aborts active CW keying, flushes the FIFO queue, and sends hardware key-up / `0x18` buffer clear.
     func abortTx() {
         kilocw_tx_abort(handle)
+        isTxTransmitting = false
+        syncOutputEngineLifecycle()
         refreshTxQueueSnapshot()
     }
 
@@ -1780,11 +1836,11 @@ final class EngineViewModel: ObservableObject {
         recentQsos = list
     }
 
-    // MARK: - 60 Hz Engine Poll
+    // MARK: - Throttled Engine Poll (20 Hz Waterfall / 15 Hz UI Telemetry)
 
-    /// @brief 60 Hz display poll draining waterfall rows, chat bubbles, meters, telemetry, and TX queue state.
+    /// @brief Drains FFT rows for demand-driven Metal waterfall redraws and rate-limits `@MainActor` UI meter/SNR/WPM updates to 15 Hz.
     private func pollEngine() {
-        // Clock synthesis on the 60 Hz timer when no output audio device is active.
+        // Clock fallback synthesis when output audio is unavailable during offline test or TX.
         if !outputAudioActive && (isTestSignalOn || isTxTransmitting) {
             kilocw_render_tx_audio(handle, &fallbackTestAudioBuf, fallbackTestAudioBuf.count, 48000)
         }
@@ -1797,7 +1853,7 @@ final class EngineViewModel: ObservableObject {
         // Pull \x03<char> physical paddle echoes into the TX chat bubble.
         _ = kilocw_poll_keyer_paddle_echo(handle, nil, 0)
 
-        // Publish only on diff to avoid redundant SwiftUI updates.
+        // Publish chat changes only on diff.
         let chatCount = Int(kilocw_get_chat_messages(handle, &chatScratch, chatScratch.count))
         var nextChat: [ChatMessageModel] = []
         nextChat.reserveCapacity(chatCount)
@@ -1816,24 +1872,40 @@ final class EngineViewModel: ObservableObject {
             chatMessages = nextChat
         }
 
+        // Rate-limit @Published level meter, SNR, and WPM SwiftUI refreshes to 15 Hz to keep CPU/GPU cool.
+        let now = ProcessInfo.processInfo.systemUptime
+        guard (now - lastTelemetryPublishTime) >= (1.0 / 15.0) else {
+            return
+        }
+        lastTelemetryPublishTime = now
+
         let m = kilocw_get_audio_metrics(handle)
-        rmsDb = m.rms_db
-        peakDb = m.peak_db
-        rmsLinear = m.rms
-        peakLinear = m.peak
-        isClipping = m.clipping
+        if abs(rmsDb - m.rms_db) >= 0.25 { rmsDb = m.rms_db }
+        if abs(peakDb - m.peak_db) >= 0.25 { peakDb = m.peak_db }
+        if abs(rmsLinear - m.rms) >= 0.005 { rmsLinear = m.rms }
+        if abs(peakLinear - m.peak) >= 0.005 { peakLinear = m.peak }
+        if isClipping != m.clipping { isClipping = m.clipping }
 
         let t = kilocw_get_telemetry(handle)
-        estimatedWpm = t.estimated_wpm
-        snrDb = t.snr_db
-        isRxKeyDown = t.key_down
-        isSignalLocked = t.signal_locked
+        if abs(estimatedWpm - t.estimated_wpm) >= 0.2 { estimatedWpm = t.estimated_wpm }
+        if abs(snrDb - t.snr_db) >= 0.2 { snrDb = t.snr_db }
+        if isRxKeyDown != t.key_down { isRxKeyDown = t.key_down }
+        if isSignalLocked != t.signal_locked { isSignalLocked = t.signal_locked }
 
-        isTxTransmitting = kilocw_tx_is_transmitting(handle)
-        isTxKeyDown = kilocw_tx_is_key_down(handle)
-        isSpeakerMonitorTxMuted = kilocw_is_speaker_monitor_muted_by_tx(handle)
+        let txNow = kilocw_tx_is_transmitting(handle)
+        let txKeyNow = kilocw_tx_is_key_down(handle)
+        let monMuteNow = kilocw_is_speaker_monitor_muted_by_tx(handle)
+        if isTxTransmitting != txNow {
+            isTxTransmitting = txNow
+            if !txNow {
+                syncOutputEngineLifecycle()
+            }
+        }
+        if isTxKeyDown != txKeyNow { isTxKeyDown = txKeyNow }
+        if isSpeakerMonitorTxMuted != monMuteNow { isSpeakerMonitorTxMuted = monMuteNow }
         if txSyncToRx {
-            txWpm = kilocw_get_tx_wpm(handle)
+            let nextWpm = kilocw_get_tx_wpm(handle)
+            if abs(txWpm - nextWpm) >= 0.2 { txWpm = nextWpm }
         }
         refreshTxQueueSnapshot()
     }

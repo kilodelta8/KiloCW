@@ -70,6 +70,7 @@ constexpr int kIdBtnConnectKeyer = 1008;
 constexpr int kIdBtnSimKeyer = 1009;
 constexpr int kIdBtnToggleQsl = 1010;
 constexpr int kIdBtnSnapPitch = 1011;
+constexpr int kIdComboOutput = 1012;
 
 // Chat & Inline TX Bar Control IDs
 constexpr int kIdEditTxInput = 1101;
@@ -247,7 +248,7 @@ public:
         hwnd_ = ::CreateWindowExW(
             0,
             wc.lpszClassName,
-            L"KiloCW v0.1.7-alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger",
+            L"KiloCW v1.0.0-Alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger",
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760,
             nullptr, create_menu_bar(), hInst, this);
@@ -391,6 +392,7 @@ private:
         combo_audio_ = make_ctrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, kIdComboAudio, ui_font_);
         btn_audio_ = make_ctrl(L"BUTTON", L"Stop Audio", BS_PUSHBUTTON, kIdBtnAudioStart, ui_font_);
         btn_mon_ = make_ctrl(L"BUTTON", L"MON OFF", BS_PUSHBUTTON, kIdBtnMonitor, ui_font_);
+        combo_output_ = make_ctrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, kIdComboOutput, ui_font_);
         slider_mon_ = make_ctrl(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS, kIdSliderMonVol, ui_font_);
         ::SendMessageW(slider_mon_, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
         ::SendMessageW(slider_mon_, TBM_SETPOS, TRUE, 65);
@@ -517,17 +519,18 @@ private:
 
         // Top bar (fixed 46x26 SNAP button; level meter sits beside the waterfall).
         int x = 10;
-        ::MoveWindow(combo_audio_, x, 9, 220, 260, TRUE); x += 226;
-        ::MoveWindow(btn_audio_, x, 9, 78, 26, TRUE); x += 84;
-        ::MoveWindow(btn_mon_, x, 9, 72, 26, TRUE); x += 76;
-        ::MoveWindow(slider_mon_, x, 9, 70, 26, TRUE); x += 76;
-        ::MoveWindow(combo_pitch_, x, 9, 74, 220, TRUE); x += 78;
+        ::MoveWindow(combo_audio_, x, 9, 175, 260, TRUE); x += 181;
+        ::MoveWindow(btn_audio_, x, 9, 72, 26, TRUE); x += 78;
+        ::MoveWindow(btn_mon_, x, 9, 68, 26, TRUE); x += 72;
+        ::MoveWindow(combo_output_, x, 9, 140, 260, TRUE); x += 146;
+        ::MoveWindow(slider_mon_, x, 9, 60, 26, TRUE); x += 66;
+        ::MoveWindow(combo_pitch_, x, 9, 70, 220, TRUE); x += 74;
         ::MoveWindow(btn_snap_, x, 9, 46, 26, TRUE); x += 52;
-        ::MoveWindow(btn_test_, x, 9, 68, 26, TRUE); x += 74;
-        ::MoveWindow(combo_com_, x, 9, 124, 220, TRUE); x += 130;
-        ::MoveWindow(btn_keyer_, x, 9, 92, 26, TRUE); x += 98;
-        ::MoveWindow(btn_sim_keyer_, x, 9, 76, 26, TRUE);
-        ::MoveWindow(btn_qsl_toggle_, std::max(x + 82, w - 94), 9, 84, 26, TRUE);
+        ::MoveWindow(btn_test_, x, 9, 64, 26, TRUE); x += 70;
+        ::MoveWindow(combo_com_, x, 9, 114, 220, TRUE); x += 120;
+        ::MoveWindow(btn_keyer_, x, 9, 86, 26, TRUE); x += 92;
+        ::MoveWindow(btn_sim_keyer_, x, 9, 74, 26, TRUE);
+        ::MoveWindow(btn_qsl_toggle_, std::max(x + 80, w - 90), 9, 80, 26, TRUE);
 
         const int qsl_w = qsl_visible_ ? kQslPaneWidth : 0;
         const int left_w = std::max(360, w - qsl_w - 16);
@@ -588,8 +591,37 @@ private:
         }
     }
 
+    /// @brief Refreshes WASAPI playback (Monitor Output) endpoints, defaulting to built-in speakers.
+    void refresh_output_devices() {
+        output_devices_ = audio_.list_output_devices();
+        ::SendMessageW(combo_output_, CB_RESETCONTENT, 0, 0);
+        for (const auto& d : output_devices_) {
+            ::SendMessageW(combo_output_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(to_wide(d.name).c_str()));
+        }
+        if (!output_devices_.empty()) {
+            selected_output_idx_ = 0;
+            ::SendMessageW(combo_output_, CB_SETCURSEL, 0, 0);
+            audio_.set_output_device(output_devices_[0].id);
+        }
+    }
+
+    /// @brief Starts or tears down WASAPI output playback cleanly based on Mon, Test, and TX activity.
+    void sync_output_stream() {
+        const bool need_out = monitor_on_ || engine_.is_test_signal_enabled() || engine_.tx_is_transmitting();
+        if (need_out) {
+            if (!audio_.is_output_running()) {
+                (void)audio_.start_output(kilocw::kDefaultSampleRate, [this](float* out, size_t n, int sr) {
+                    engine_.render_tx_audio(out, n, sr);
+                });
+            }
+        } else if (audio_.is_output_running()) {
+            audio_.stop_output();
+        }
+    }
+
     /// @brief Refreshes WASAPI audio endpoints and optionally auto-starts the highest-priority device.
     void refresh_audio_devices(bool auto_start) {
+        refresh_output_devices();
         audio_devices_ = audio_.list_classified_input_devices();
         ::SendMessageW(combo_audio_, CB_RESETCONTENT, 0, 0);
         for (const auto& d : audio_devices_) {
@@ -611,13 +643,9 @@ private:
         }
     }
 
-    /// @brief Starts shared-mode WASAPI capture and speaker output pass-through for the selected audio device.
+    /// @brief Starts shared-mode WASAPI capture and synchronizes speaker output stream.
     void start_selected_audio() {
-        if (!audio_.is_output_running()) {
-            (void)audio_.start_output(kilocw::kDefaultSampleRate, [this](float* out, size_t n, int sr) {
-                engine_.render_tx_audio(out, n, sr);
-            });
-        }
+        sync_output_stream();
         std::string dev_id;
         std::string badge = "DEFAULT";
         if (selected_audio_idx_ >= 0 && selected_audio_idx_ < static_cast<int>(audio_devices_.size())) {
@@ -665,11 +693,12 @@ private:
         }
     }
 
-    /// @brief Updates Speaker Monitor ON/OFF state and button caption.
+    /// @brief Updates Speaker Monitor ON/OFF state, button caption, and tears down output stream when OFF (and TX/Test idle).
     void set_speaker_monitor(bool on) {
         monitor_on_ = on;
         engine_.set_speaker_monitor_enabled(on);
         ::SetWindowTextW(btn_mon_, on ? L"MON ON" : L"MON OFF");
+        sync_output_stream();
     }
 
     /// @brief Clamps and updates both RX decoder lock frequency and TX sidetone pitch (`200–1,200 Hz`).
@@ -844,7 +873,7 @@ private:
                                      FIXED_PITCH | FF_MODERN, L"Consolas");
             HGDIOBJ old_f = ::SelectObject(pd.hDC, pf);
             int y = 120;
-            const std::wstring title = L"KiloCW v0.1.6-alpha — Session RX/TX Transcript";
+            const std::wstring title = L"KiloCW v1.0.0-Alpha — Session RX/TX Transcript";
             ::TextOutW(pd.hDC, 120, y, title.c_str(), static_cast<int>(title.size()));
             y += 90;
             for (const auto& m : engine_.chat_snapshot()) {
@@ -1210,6 +1239,16 @@ private:
                     }
                 } else if (id == kIdBtnMonitor) {
                     set_speaker_monitor(!monitor_on_);
+                } else if (id == kIdComboOutput && code == CBN_SELCHANGE) {
+                    const int sel = static_cast<int>(::SendMessageW(combo_output_, CB_GETCURSEL, 0, 0));
+                    if (sel >= 0 && sel < static_cast<int>(output_devices_.size())) {
+                        selected_output_idx_ = sel;
+                        audio_.set_output_device(output_devices_[static_cast<size_t>(sel)].id);
+                        if (audio_.is_output_running()) {
+                            audio_.stop_output();
+                            sync_output_stream();
+                        }
+                    }
                 } else if (id == kIdComboPitch && code == CBN_SELCHANGE) {
                     static constexpr float kPresets[] = { 200, 300, 400, 500, 600, 650, 700, 750 };
                     const int sel = static_cast<int>(::SendMessageW(combo_pitch_, CB_GETCURSEL, 0, 0));
@@ -1233,6 +1272,7 @@ private:
                         }
                     }
                     engine_.set_test_signal_enabled(next);
+                    sync_output_stream();
                     ::SetWindowTextW(btn_test_, next ? L"Test ON" : L"Test Sig");
                 } else if (id == kIdBtnConnectKeyer) {
                     if (serial_keyer_.is_open()) {
@@ -1313,6 +1353,7 @@ private:
     kilocw::windows_hal::WasapiAudioHAL audio_;
     kilocw::windows_hal::Win32SerialKeyer serial_keyer_;
     std::vector<kilocw::windows_hal::WasapiDeviceDescriptor> audio_devices_;
+    std::vector<kilocw::hal::AudioDeviceInfo> output_devices_;
     std::vector<kilocw::windows_hal::Win32SerialPortInfo> com_ports_;
 
     // Win32 Window & GDI Handles
@@ -1329,7 +1370,7 @@ private:
     int rst_s_idx_ = 0;
 
     // Controls
-    HWND combo_audio_ = nullptr, btn_audio_ = nullptr, btn_mon_ = nullptr, slider_mon_ = nullptr;
+    HWND combo_audio_ = nullptr, btn_audio_ = nullptr, btn_mon_ = nullptr, combo_output_ = nullptr, slider_mon_ = nullptr;
     HWND combo_pitch_ = nullptr, btn_snap_ = nullptr, btn_test_ = nullptr, combo_com_ = nullptr, btn_keyer_ = nullptr;
     HWND btn_sim_keyer_ = nullptr, btn_qsl_toggle_ = nullptr;
     HWND btn_clear_chat_ = nullptr, btn_print_pdf_ = nullptr;
@@ -1353,6 +1394,7 @@ private:
     RECT level_rect_{}, wf_rect_{}, chat_rect_{};
     std::vector<uint32_t> wf_pixels_;
     int selected_audio_idx_ = -1;
+    int selected_output_idx_ = -1;
     float lock_hz_ = kilocw::kDefaultSidetoneHz;
     bool monitor_on_ = false;
     bool qsl_visible_ = true;

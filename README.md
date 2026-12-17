@@ -1,3 +1,8 @@
+> [!CAUTION]
+> **WARNING — ALPHA SOFTWARE / USE AT YOUR OWN RISK**
+>
+> This software is a work in progress therefor there is currently no guarantee and you install/use it at your own risk.
+
 <p align="center">
   <img src="assets/icon.png" alt="KiloCW Emblem" width="144" height="144" />
 </p>
@@ -5,21 +10,24 @@
 <h1 align="center">KiloCW — Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</h1>
 
 <p align="center">
+  <a href="TESTING.md">
+    <img src="https://img.shields.io/badge/Alpha%20Testing-v1.0.0--Alpha-b8422a?style=for-the-badge&amp;labelColor=000000" alt="Alpha Testing Guide" />
+  </a>
   <a href="https://kilodelta8.github.io/OrdnanceOS/">
-    <img src="https://img.shields.io/badge/OrdnanceOS-Ecosystem-55613c?style=for-the-badge&amp;labelColor=1a1d1b" alt="OrdnanceOS Ecosystem" />
+    <img src="https://img.shields.io/badge/OrdnanceOS-Ecosystem-556B2F?style=for-the-badge&amp;labelColor=000000" alt="OrdnanceOS Ecosystem" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-c6a961?style=for-the-badge&amp;labelColor=1a1d1b" alt="GPL-3.0-or-later" />
+    <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-c6a961?style=for-the-badge&amp;labelColor=000000" alt="GPL-3.0-or-later" />
   </a>
   <a href="https://kilodelta8.github.io/KiloCW/api/">
-    <img src="https://img.shields.io/badge/API%20Docs-Doxygen-6a784b?style=for-the-badge&amp;labelColor=1a1d1b" alt="Doxygen API Reference" />
+    <img src="https://img.shields.io/badge/API%20Docs-Doxygen-6a784b?style=for-the-badge&amp;labelColor=000000" alt="Doxygen API Reference" />
   </a>
   <a href="assets/icon.svg">
-    <img src="https://img.shields.io/badge/Vector%20Emblem-icon.svg-4e5936?style=for-the-badge&amp;labelColor=1a1d1b" alt="Vector Icon SVG" />
+    <img src="https://img.shields.io/badge/Vector%20Emblem-icon.svg-4e5936?style=for-the-badge&amp;labelColor=000000" alt="Vector Icon SVG" />
   </a>
 </p>
 
-> **Alpha Testing Notice:** KiloCW (`v0.1.7-alpha`) is in active alpha testing. Use at your own risk, report bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`, and watch for regular updates!
+> **Alpha Testing (`v1.0.0-Alpha`):** See **[TESTING.md](TESTING.md)** for the full end-to-end test guide and **[Master Testing Document](docs/KiloCW-v1.0.0-Alpha-Master-Testing-Document.docx)**, or file bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`.
 
 **KiloCW** is a fast, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and ADIF 3.1.4 QSO logger. All DSP and protocol logic lives in a zero-dependency **C++20 core (`libkilocw_core`)** with native UIs for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, **Windows 10/11 (Win32 + Direct2D/Direct3D11 + WASAPI)**, and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
 

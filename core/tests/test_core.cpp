@@ -656,7 +656,7 @@ void test_error_reporter_urls() {
     kilocw_destroy(h);
 }
 
-/// @brief Verifies v0.1.7-alpha turn-based multi-line RX chat grouping (K/KN/AR/SK/EE/custom ProSigns)
+/// @brief Verifies v1.0.0-Alpha turn-based multi-line RX chat grouping (K/KN/AR/SK/EE/custom ProSigns)
 ///        and StationProfile ADIF 3.1.4 auto-population.
 void test_v017_turn_bubbles_and_station_profile() {
     // 1. Multi-line RX chat turns stay inside one bubble until an explicit End-of-Turn ProSign arrives.

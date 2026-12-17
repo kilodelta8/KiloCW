@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #---------------------------------------------
 # @file: scripts/install-linux.sh
-# @author: John Durham (KD8UFZ)
-# @date: 2026-12-06
-# @description: Interactive Ubuntu/Debian Linux installer for KiloCW native host and ESP32-S3 keyer firmware flasher.
+# @author: John S. Durham
+# @date: 2026-12-17
+# @description: Interactive Ubuntu/Debian/OrdnanceOS Linux installer for KiloCW v1.0.0-Alpha (GTK4 GUI + CLI) and ESP32-S3 keyer firmware flasher.
+# @andMore: Never installs llvm unless host is verified OrdnanceOS with explicit ORDNANCE_AI_OPT_IN=1.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
 # Copyright (c) 2026 John Durham (KD8UFZ)
@@ -131,6 +132,7 @@ bootstrap_linux_prerequisites() {
         return 0
     fi
     if command -v apt-get >/dev/null 2>&1; then
+        # Strict policy: never install llvm here (only permitted on verified OrdnanceOS with ORDNANCE_AI_OPT_IN=1).
         local required_pkgs=(
             git
             build-essential
@@ -138,10 +140,12 @@ bootstrap_linux_prerequisites() {
             ninja-build
             pkg-config
             usbutils
+            desktop-file-utils
             libasound2-dev
             libpulse-dev
             libgtk-4-dev
             libepoxy-dev
+            libx11-dev
         )
         local missing_pkgs=()
         local pkg
@@ -184,7 +188,7 @@ bootstrap_linux_prerequisites
 if [[ -z "${ACTION}" ]]; then
     if [[ -t 0 ]]; then
         printf "\n\033[1;33m======================================================\033[0m\n"
-        printf "\033[1;36m  KiloCW v0.1.7-alpha — Linux Installer & Keyer Tool\033[0m\n"
+        printf "\033[1;36m  KiloCW v1.0.0-Alpha — Linux Installer & Keyer Tool\033[0m\n"
         printf "\033[1;33m======================================================\033[0m\n"
         printf "  [1] Install / Update KiloCW Desktop App\n"
         printf "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)\n"
@@ -215,7 +219,8 @@ install_linux_app() {
     cmake -S "${REPO_ROOT}" -B "${BUILD_DIR}" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DKILOCW_BUILD_TESTS=ON \
-        -DKILOCW_BUILD_LINUX=ON
+        -DKILOCW_BUILD_LINUX=ON \
+        -DKILOCW_BUILD_LINUX_GUI=ON
     cmake --build "${BUILD_DIR}" --config Release
 
     if [[ ${RUN_TESTS} -eq 1 ]]; then
@@ -264,6 +269,9 @@ Actions=cli;
 Name=Launch KiloCW in Terminal CLI Mode
 Exec=x-terminal-emulator -e ${bin_dir}/kilocw --cli
 EOF
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "${app_dir}" 2>/dev/null || true
+        fi
     else
         bin_dir="/usr/local/bin"
         app_dir="/usr/share/applications"
@@ -301,9 +309,12 @@ Actions=cli;
 Name=Launch KiloCW in Terminal CLI Mode
 Exec=x-terminal-emulator -e ${bin_dir}/kilocw --cli
 EOF
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            ${SUDO} update-desktop-database "${app_dir}" 2>/dev/null || true
+        fi
     fi
 
-    log "KiloCW v0.1.7-alpha installed successfully to ${bin_dir}/kilocw!"
+    log "KiloCW v1.0.0-Alpha installed successfully to ${bin_dir}/kilocw!"
     log "Hicolor icons installed under ${icon_root}/<size>/apps/kilocw.png"
     log "Desktop launcher created at ${app_dir}/kilocw.desktop (Normal click = GTK4 GUI | Hold Shift or --cli = Terminal mode)"
 }
