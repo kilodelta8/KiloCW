@@ -17,21 +17,20 @@
 #include <sstream>
 
 #if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#ifdef WIN32_LEAN_AND_MEAN
+#undef WIN32_LEAN_AND_MEAN
 #endif
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <initguid.h>
-#include <propkey.h>
+#include <objbase.h>
 #include <propsys.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <avrt.h>
-#include <combaseapi.h>
 #include <ksmedia.h>
 #include <mmreg.h>
 #endif

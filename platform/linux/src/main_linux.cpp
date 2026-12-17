@@ -418,7 +418,7 @@ struct GtkAppState {
     LinuxUserSettings settings;
     std::vector<kilocw::hal::AudioDeviceInfo> audio_devices;
     std::vector<kilocw::hal::AudioDeviceInfo> output_devices;
-    std::vector<kilocw::linux_hal::SerialPortInfo> serial_ports;
+    std::vector<kilocw::linux_hal::LinuxSerialPort> serial_ports;
 
     // Cairo RGB24 waterfall backing buffer (256 x 180).
     static constexpr int kWfW = static_cast<int>(kilocw::kWaterfallBins);
