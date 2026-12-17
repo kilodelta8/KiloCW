@@ -32,19 +32,32 @@
 #include <unistd.h>
 #endif
 
+#include "kilocw/engine.hpp"
+#include "kilocw_linux/audio_alsa.hpp"
+#include "kilocw_linux/audio_pulse.hpp"
+#include "kilocw_linux/serial_linux.hpp"
+
 #if defined(KILOCW_HAS_X11)
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
+// X11 headers define global macros (None, Success, Status, Bool) that collide with C++ enum identifiers.
+#ifdef None
+#undef None
+#endif
+#ifdef Success
+#undef Success
+#endif
+#ifdef Status
+#undef Status
+#endif
+#ifdef Bool
+#undef Bool
+#endif
 #endif
 
 #if defined(KILOCW_HAS_GTK4)
 #include <gtk/gtk.h>
 #endif
-
-#include "kilocw/engine.hpp"
-#include "kilocw_linux/audio_alsa.hpp"
-#include "kilocw_linux/audio_pulse.hpp"
-#include "kilocw_linux/serial_linux.hpp"
 
 namespace {
 
@@ -844,7 +857,7 @@ void open_gtk_settings_dialog(GtkAppState* st) {
         GtkWidget *dd_preset, *dd_pad, *chk_swap, *chk_buzz, *lbl_status;
     };
     auto* hctx = new HubCtx{st, dd_hub_preset, dd_pad_mode, chk_swap, chk_buzz, lbl_hub_status};
-    g_signal_connect_data(btn_apply_hub, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+    auto on_apply_hub = +[](GtkButton*, gpointer data) {
         auto* hc = static_cast<HubCtx*>(data);
         static const char* kModes[] = {"KILOCW", "HID", "HID", "HID", "HID", "HID", "HID", "WINKEY"};
         static const char* kHids[]  = {"VBAND_CTRL", "VBAND_CTRL", "VBAND_BRACKET", "VAIL_RAW", "VAIL_IAMBIC", "SINGLE_SPACE", "SINGLE_PERIOD", "VBAND_CTRL"};
@@ -857,7 +870,9 @@ void open_gtk_settings_dialog(GtkAppState* st) {
         gtk_label_set_text(GTK_LABEL(hc->lbl_status),
                            ok ? "Pushed settings to ESP32-S3 Keyer Hub NVS!"
                               : "No KiloCW Keyer Hub connected — connect USB keyer first.");
-    }), hctx, +[](gpointer p, GClosure*) { delete static_cast<HubCtx*>(p); }, G_CONNECT_DEFAULT);
+    };
+    auto on_destroy_hub_ctx = +[](gpointer p, GClosure*) { delete static_cast<HubCtx*>(p); };
+    g_signal_connect_data(btn_apply_hub, "clicked", G_CALLBACK(on_apply_hub), hctx, on_destroy_hub_ctx, G_CONNECT_DEFAULT);
 
     GtkWidget* btn_save = gtk_button_new_with_label("Save Settings");
     gtk_box_append(GTK_BOX(root), btn_save);
@@ -867,7 +882,7 @@ void open_gtk_settings_dialog(GtkAppState* st) {
         GtkWidget *dlg, *e_call, *e_name, *e_grid, *e_qth, *e_rig, *e_ant, *e_pwr, *e_cq, *e_itu, *e_eot;
     };
     auto* ctx = new SaveCtx{st, dlg, e_call, e_name, e_grid, e_qth, e_rig, e_ant, e_pwr, e_cq, e_itu, e_eot};
-    g_signal_connect(btn_save, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+    auto on_save_settings = +[](GtkButton*, gpointer data) {
         auto* c = static_cast<SaveCtx*>(data);
         auto& sp = c->st->settings.station;
         sp.station_callsign = gtk_editable_get_text(GTK_EDITABLE(c->e_call));
@@ -902,7 +917,8 @@ void open_gtk_settings_dialog(GtkAppState* st) {
         c->st->settings.apply_to(c->st->engine);
         gtk_window_destroy(GTK_WINDOW(c->dlg));
         delete c;
-    }), ctx);
+    };
+    g_signal_connect(btn_save, "clicked", G_CALLBACK(on_save_settings), ctx);
 
     gtk_window_present(GTK_WINDOW(dlg));
 }
@@ -955,7 +971,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
     if (opt.sim_keyer) state->engine.set_simulated_kilocw_keyer(true);
 
     GtkApplication* app = gtk_application_new("org.kilocw.KiloCW", G_APPLICATION_DEFAULT_FLAGS);
-    g_signal_connect(app, "activate", G_CALLBACK(+[](GtkApplication* gapp, gpointer user_data) {
+    auto on_app_activate = +[](GtkApplication* gapp, gpointer user_data) {
         auto* st = static_cast<GtkAppState*>(user_data);
 
         GtkCssProvider* css = gtk_css_provider_new();
@@ -1086,7 +1102,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_box_append(GTK_BOX(wf_row), st->level_area);
 
         GtkGesture* click = gtk_gesture_click_new();
-        g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double x, double, gpointer data) {
+        auto on_wf_click = +[](GtkGestureClick*, int, double x, double, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             const int w = gtk_widget_get_width(s->wf_area);
             if (w > 0) {
@@ -1094,15 +1110,17 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
                                  static_cast<float>(x / w) * (kilocw::kWaterfallMaxHz - kilocw::kWaterfallMinHz);
                 s->set_lock_hz(hz);
             }
-        }), st);
+        };
+        g_signal_connect(click, "pressed", G_CALLBACK(on_wf_click), st);
         gtk_widget_add_controller(st->wf_area, GTK_EVENT_CONTROLLER(click));
 
         GtkEventController* scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
-        g_signal_connect(scroll, "scroll", G_CALLBACK(+[](GtkEventControllerScroll*, double, double dy, gpointer data) -> gboolean {
+        auto on_wf_scroll = +[](GtkEventControllerScroll*, double, double dy, gpointer data) -> gboolean {
             auto* s = static_cast<GtkAppState*>(data);
             s->set_lock_hz(s->lock_hz + (dy < 0 ? 5.0f : -5.0f));
             return TRUE;
-        }), st);
+        };
+        g_signal_connect(scroll, "scroll", G_CALLBACK(on_wf_scroll), st);
         gtk_widget_add_controller(st->wf_area, scroll);
 
         st->chat_scroll = gtk_scrolled_window_new();
@@ -1197,22 +1215,24 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_label_set_xalign(GTK_LABEL(st->lbl_status), 0.0f);
         gtk_box_append(GTK_BOX(root), st->lbl_status);
 
-        g_signal_connect(st->btn_snap, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto on_snap_clicked = +[](GtkButton*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             static constexpr float kPresets[] = {200, 300, 400, 500, 600, 650, 700, 750};
             const guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(s->combo_pitch));
             if (sel < 8) s->set_lock_hz(kPresets[sel]);
-        }), st);
+        };
+        g_signal_connect(st->btn_snap, "clicked", G_CALLBACK(on_snap_clicked), st);
 
-        g_signal_connect(st->btn_mon, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto on_mon_clicked = +[](GtkButton*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             s->monitor_on = !s->monitor_on;
             s->engine.set_speaker_monitor_enabled(s->monitor_on);
             s->sync_output_stream();
             gtk_button_set_label(GTK_BUTTON(s->btn_mon), s->monitor_on ? "Mon ON" : "Mon OFF");
-        }), st);
+        };
+        g_signal_connect(st->btn_mon, "clicked", G_CALLBACK(on_mon_clicked), st);
 
-        g_signal_connect(st->combo_out_audio, "notify::selected", G_CALLBACK(+[](GObject* obj, GParamSpec*, gpointer data) {
+        auto on_out_selected = +[](GObject* obj, GParamSpec*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             const guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
             if (idx < s->output_devices.size()) {
@@ -1222,47 +1242,54 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
                     s->sync_output_stream();
                 }
             }
-        }), st);
+        };
+        g_signal_connect(st->combo_out_audio, "notify::selected", G_CALLBACK(on_out_selected), st);
 
-        g_signal_connect(st->scale_mon, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer data) {
+        auto on_mon_vol_changed = +[](GtkRange* r, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             s->engine.set_speaker_monitor_volume(static_cast<float>(gtk_range_get_value(r)));
-        }), st);
+        };
+        g_signal_connect(st->scale_mon, "value-changed", G_CALLBACK(on_mon_vol_changed), st);
 
-        g_signal_connect(st->btn_test, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto on_test_clicked = +[](GtkButton*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             const bool next = !s->engine.is_test_signal_enabled();
             if (next) s->engine.configure_test_signal(s->lock_hz, 20.0f, "CQ CQ DE KD8UFZ KD8UFZ K   ");
             s->engine.set_test_signal_enabled(next);
             s->sync_output_stream();
             gtk_button_set_label(GTK_BUTTON(s->btn_test), next ? "Test ON" : "Test 700Hz");
-        }), st);
+        };
+        g_signal_connect(st->btn_test, "clicked", G_CALLBACK(on_test_clicked), st);
 
-        g_signal_connect(st->btn_sim, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto on_sim_clicked = +[](GtkButton*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             const bool next = !s->engine.is_simulated_kilocw_keyer();
             s->engine.set_simulated_kilocw_keyer(next);
             gtk_button_set_label(GTK_BUTTON(s->btn_sim), next ? "Sim ON" : "Sim Keyer");
             s->update_tx_bar_sensitivity();
-        }), st);
+        };
+        g_signal_connect(st->btn_sim, "clicked", G_CALLBACK(on_sim_clicked), st);
 
-        g_signal_connect(st->btn_qsl_toggle, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto on_qsl_toggle_clicked = +[](GtkButton*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             s->qsl_visible = !s->qsl_visible;
             gtk_widget_set_visible(s->qsl_pane, s->qsl_visible);
             gtk_button_set_label(GTK_BUTTON(s->btn_qsl_toggle), s->qsl_visible ? "Hide QSL" : "Show QSL");
-        }), st);
+        };
+        g_signal_connect(st->btn_qsl_toggle, "clicked", G_CALLBACK(on_qsl_toggle_clicked), st);
 
-        g_signal_connect(btn_settings, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto on_settings_clicked = +[](GtkButton*, gpointer data) {
             open_gtk_settings_dialog(static_cast<GtkAppState*>(data));
-        }), st);
+        };
+        g_signal_connect(btn_settings, "clicked", G_CALLBACK(on_settings_clicked), st);
 
-        g_signal_connect(st->chk_sait, "toggled", G_CALLBACK(+[](GtkCheckButton* cb, gpointer data) {
+        auto on_sait_toggled = +[](GtkCheckButton* cb, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             s->sait_on = gtk_check_button_get_active(cb);
             s->engine.set_tx_mode(s->sait_on ? kilocw::TxSendMode::SendAsYouType : kilocw::TxSendMode::SendOnEnter);
             s->update_tx_bar_sensitivity();
-        }), st);
+        };
+        g_signal_connect(st->chk_sait, "toggled", G_CALLBACK(on_sait_toggled), st);
 
         auto send_tx = +[](GtkWidget*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
@@ -1274,9 +1301,11 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         };
         g_signal_connect(st->btn_tx_send, "clicked", G_CALLBACK(send_tx), st);
         g_signal_connect(st->entry_tx, "activate", G_CALLBACK(send_tx), st);
-        g_signal_connect(st->btn_tx_abort, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+
+        auto on_tx_abort_clicked = +[](GtkButton*, gpointer data) {
             static_cast<GtkAppState*>(data)->engine.tx_abort();
-        }), st);
+        };
+        g_signal_connect(st->btn_tx_abort, "clicked", G_CALLBACK(on_tx_abort_clicked), st);
 
         auto log_qso_cb = +[](GtkWidget*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
@@ -1303,7 +1332,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
 
         // Global shortcuts: Ctrl+I (TX), Ctrl+L (QSL), Ctrl+, (Settings), Esc (abort TX).
         GtkEventController* win_keys = gtk_event_controller_key_new();
-        g_signal_connect(win_keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType mod, gpointer data) -> gboolean {
+        auto on_window_key = +[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType mod, gpointer data) -> gboolean {
             auto* s = static_cast<GtkAppState*>(data);
             if ((mod & GDK_CONTROL_MASK) != 0) {
                 if (keyval == GDK_KEY_i || keyval == GDK_KEY_I) {
@@ -1325,7 +1354,8 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
                 return TRUE;
             }
             return FALSE;
-        }), st);
+        };
+        g_signal_connect(win_keys, "key-pressed", G_CALLBACK(on_window_key), st);
         gtk_widget_add_controller(st->window, win_keys);
 
         // Start output only on demand (Mon ON, Test ON, or TX active) so Mon OFF keeps the output stream torn down.
@@ -1337,7 +1367,8 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
 
         st->poll_timer_id = g_timeout_add(16, on_gtk_poll_timer, st);
         gtk_window_present(GTK_WINDOW(st->window));
-    }), state.get());
+    };
+    g_signal_connect(app, "activate", G_CALLBACK(on_app_activate), state.get());
 
     // Pass only argv[0] so GApplication does not reject KiloCW's CLI flags.
     char* gtk_argv[2] = {argv[0], nullptr};
