@@ -129,6 +129,20 @@ struct QsoLoggerView: View {
                     .background(Color.cyan)
                     .cornerRadius(3)
 
+                if vm.isContestModeOn {
+                    Text(vm.activeContestId.isEmpty ? "CONTEST: ?" : vm.activeContestId)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 1.0, green: 0.72, blue: 0.14))
+                        .cornerRadius(3)
+                        .lineLimit(1)
+                        .help(vm.activeContestId.isEmpty
+                              ? "Contest Mode ON — enter a manual contest ID in the Contest bar"
+                              : "Active Contest Mode — new QSOs tagged as \(vm.activeContestId)")
+                }
+
                 Spacer()
 
                 Menu {
@@ -209,16 +223,9 @@ struct QsoLoggerView: View {
                         .font(.system(size: 9.5, design: .monospaced))
                         .foregroundColor(Color(white: 0.55))
                     Spacer()
-                    if !vm.activeContestId.isEmpty {
-                        Text("CONTEST: \(vm.activeContestId)")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.25))
-                            .lineLimit(1)
-                    } else {
-                        Text("OFF: \(formatUtcTime(vm.utcTime))Z")
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundColor(Color(white: 0.55))
-                    }
+                    Text("OFF: \(formatUtcTime(vm.utcTime))Z")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(Color(white: 0.55))
                 }
             }
             .padding(.horizontal, 10)

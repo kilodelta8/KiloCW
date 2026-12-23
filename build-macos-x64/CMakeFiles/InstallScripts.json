@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/john/Dev/KiloCW/build-macos-x64/cmake_install.cmake",
+		"/Users/john/Dev/KiloCW/build-macos-x64/core/cmake_install.cmake",
+		"/Users/john/Dev/KiloCW/build-macos-x64/platform/macos/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

@@ -926,6 +926,38 @@ void test_v111_cohesion_snap_callsign_and_clear() {
     eng.clear_chat();
     CHECK(eng.visible_chat_snapshot().empty() && eng.chat_snapshot().empty(),
           "Full clear must permanently wipe both visible and session chat buffers");
+
+    // 8. TX & Sim Keyer chat bubble coalescing: consecutive TX fragments/lines must stay in ONE bubble
+    //    until an End-of-Turn ProSign (EE, BK, K, KN, AR, SK, or custom) or real direction change occurs.
+    {
+        kilocw::KiloCWEngine tx_eng(48000);
+        tx_eng.set_simulated_kilocw_keyer(true);
+        tx_eng.set_tx_sync_to_rx(false);
+        tx_eng.set_tx_wpm(30.0f);
+        tx_eng.set_tx_mode(kilocw::TxSendMode::SendOnEnter);
+        tx_eng.tx_enqueue_line("CQ CQ");
+        tx_eng.tx_enqueue_line("DE KD8UFZ");
+        std::vector<float> buf(512);
+        for (int i = 0; i < 800; ++i) {
+            tx_eng.render_tx_audio(buf.data(), buf.size(), 48000);
+        }
+        auto msgs = tx_eng.chat_snapshot();
+        CHECK(msgs.size() == 1 && msgs[0].direction == kilocw::ChatDirection::Tx &&
+                  msgs[0].text.find("CQ CQ DE KD8UFZ") != std::string::npos,
+              "Consecutive TX fragments without End-of-Turn ProSign must coalesce into a single TX bubble");
+
+        // Now send BK (turn-ending ProSign) followed by a new TX turn -> must split after BK.
+        tx_eng.tx_enqueue_line("BK");
+        tx_eng.tx_enqueue_line("TU 73");
+        for (int i = 0; i < 800; ++i) {
+            tx_eng.render_tx_audio(buf.data(), buf.size(), 48000);
+        }
+        msgs = tx_eng.chat_snapshot();
+        CHECK(msgs.size() == 2 &&
+                  msgs[0].text.find("BK") != std::string::npos &&
+                  msgs[1].text.find("TU 73") != std::string::npos,
+              "TX bubble must split into a new bubble ONLY after a turn-ending ProSign (BK/K/KN/AR/SK/EE)");
+    }
 }
 
 }  // namespace

@@ -65,7 +65,7 @@ void ChatTranscript::set_end_of_turn_prosigns(const std::vector<std::string>& ma
         }
     }
     if (end_of_turn_prosigns_.empty()) {
-        end_of_turn_prosigns_ = {"K", "KN", "AR", "SK", "EE"};
+        end_of_turn_prosigns_ = {"K", "KN", "AR", "SK", "EE", "BK"};
     }
 }
 
@@ -123,6 +123,8 @@ void ChatTranscript::append_rx(const std::string& text,
             msg.band = band;
             messages_.push_back(std::move(msg));
             rx_turn_closed_ = false;
+            tx_turn_closed_ = false;
+            pending_tx_word_space_ = false;
             if (messages_.size() > kMaxSessionMessages) {
                 messages_.erase(messages_.begin());
                 if (qso_start_index_ > 0) {
@@ -153,10 +155,28 @@ void ChatTranscript::append_rx(const std::string& text,
     }
 }
 
-/// @brief Marks the beginning of a new operator transmission so the next TX character opens a fresh bubble.
+/// @brief Marks a TX line boundary: closes the active TX bubble ONLY if it ended with an End-of-Turn ProSign;
+///        otherwise schedules a single word-space separator so consecutive TX fragments coalesce into one bubble.
 void ChatTranscript::begin_tx_turn() {
     std::lock_guard<std::mutex> lock(mu_);
-    force_new_tx_bubble_ = true;
+    if (messages_.empty() || messages_.back().direction != ChatDirection::Tx) {
+        return;
+    }
+    const auto& cur = messages_.back().text;
+    size_t end = cur.size();
+    while (end > 0 && std::isspace(static_cast<unsigned char>(cur[end - 1]))) {
+        --end;
+    }
+    size_t start = end;
+    while (start > 0 && !std::isspace(static_cast<unsigned char>(cur[start - 1]))) {
+        --start;
+    }
+    if (end > start && is_end_of_turn_token_locked(cur.substr(start, end - start))) {
+        tx_turn_closed_ = true;
+        pending_tx_word_space_ = false;
+    } else if (!cur.empty() && !std::isspace(static_cast<unsigned char>(cur.back()))) {
+        pending_tx_word_space_ = true;
+    }
 }
 
 /// @brief Closes the active RX turn so subsequent decoded RX text opens a fresh bubble (e.g., after tuning or SNAP).
@@ -167,7 +187,8 @@ void ChatTranscript::begin_new_rx_turn() {
     }
 }
 
-/// @brief Appends a single transmitted CW character to the transcript as it is keyed on the air.
+/// @brief Appends a single transmitted CW character to the active TX bubble, opening a new bubble ONLY on
+///        a direction change or after a completed End-of-Turn ProSign (`EE`, `BK`, `K`, `KN`, `AR`, `SK`, or custom).
 /// @param ch Transmitted ASCII character reported by the TX keyer callback.
 /// @param freq_mhz Active operating frequency string in MHz for newly opened TX bubbles.
 /// @param band Active amateur band label for newly opened TX bubbles.
@@ -179,12 +200,13 @@ void ChatTranscript::append_tx_char(char ch,
     }
 
     std::lock_guard<std::mutex> lock(mu_);
+    const bool is_space = (ch == ' ' || ch == '\t');
     const bool start_new = messages_.empty() ||
                            (messages_.back().direction != ChatDirection::Tx) ||
-                           force_new_tx_bubble_;
+                           tx_turn_closed_;
 
     if (start_new) {
-        if (ch == ' ') {
+        if (is_space) {
             return;
         }
         ChatMessage msg{};
@@ -195,7 +217,8 @@ void ChatTranscript::append_tx_char(char ch,
         msg.freq_mhz = freq_mhz;
         msg.band = band;
         messages_.push_back(std::move(msg));
-        force_new_tx_bubble_ = false;
+        tx_turn_closed_ = false;
+        pending_tx_word_space_ = false;
         rx_turn_closed_ = false;
         // Shift qso_start_index_ when evicting oldest message so the active QSO window stays aligned.
         if (messages_.size() > kMaxSessionMessages) {
@@ -205,7 +228,33 @@ void ChatTranscript::append_tx_char(char ch,
             }
         }
     } else {
-        messages_.back().text.push_back(ch);
+        auto& cur = messages_.back().text;
+        if (pending_tx_word_space_) {
+            pending_tx_word_space_ = false;
+            if (!is_space && !cur.empty() && !std::isspace(static_cast<unsigned char>(cur.back()))) {
+                cur.push_back(' ');
+            }
+        }
+        // Collapse repeated consecutive whitespace inside TX bubbles.
+        if (is_space && !cur.empty() && std::isspace(static_cast<unsigned char>(cur.back()))) {
+            return;
+        }
+        cur.push_back(is_space ? ' ' : ch);
+
+        // When whitespace completes a TX word token, check whether it is an End-of-Turn ProSign.
+        if (is_space && cur.size() >= 2) {
+            size_t end = cur.size() - 1;
+            while (end > 0 && std::isspace(static_cast<unsigned char>(cur[end - 1]))) {
+                --end;
+            }
+            size_t start = end;
+            while (start > 0 && !std::isspace(static_cast<unsigned char>(cur[start - 1]))) {
+                --start;
+            }
+            if (end > start && is_end_of_turn_token_locked(cur.substr(start, end - start))) {
+                tx_turn_closed_ = true;
+            }
+        }
     }
 }
 
@@ -256,7 +305,8 @@ void ChatTranscript::clear() {
     messages_.clear();
     qso_start_index_ = 0;
     visible_start_id_ = 0;
-    force_new_tx_bubble_ = false;
+    pending_tx_word_space_ = false;
+    tx_turn_closed_ = false;
     rx_turn_closed_ = false;
 }
 

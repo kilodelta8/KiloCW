@@ -82,9 +82,10 @@ struct AudioBarView: View {
 
     // MARK: - View Body
 
-    /// @brief Top toolbar layout.
+    /// @brief Top toolbar layout + dedicated Contest Mode strip when Contest Mode is active.
     var body: some View {
-        HStack(spacing: 8) {
+        VStack(spacing: 0) {
+            HStack(spacing: 7) {
             HStack(spacing: 5) {
                 AudioBarStatusLed(telemetry: vm.telemetry)
                 Text("KiloCW")
@@ -231,54 +232,31 @@ struct AudioBarView: View {
 
             Divider().frame(height: 18)
 
-            HStack(spacing: 4) {
-                Button(action: { vm.isContestModeOn.toggle() }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: vm.isContestModeOn ? "trophy.fill" : "trophy")
-                            .font(.system(size: 9.5, weight: .bold))
-                        Text("CONTEST")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    }
-                    .foregroundColor(vm.isContestModeOn ? .black : Color(white: 0.70))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(vm.isContestModeOn ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.07))
-                    .cornerRadius(4)
+            Button(action: { vm.isContestModeOn.toggle() }) {
+                HStack(spacing: 4) {
+                    Image(systemName: vm.isContestModeOn ? "trophy.fill" : "trophy")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(vm.isContestModeOn
+                         ? (vm.activeContestId.isEmpty ? "CONTEST" : vm.activeContestId)
+                         : "CONTEST")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("Toggle Contest Mode (persists active Contest ID across logged QSOs)")
-
-                if vm.isContestModeOn {
-                    Picker("", selection: $vm.selectedContestPreset) {
-                        ForEach(EngineViewModel.contestPresets, id: \.self) { preset in
-                            Text(preset).tag(preset)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 118)
-                    .controlSize(.small)
-
-                    if vm.selectedContestPreset == "Manual..." {
-                        TextField("Contest ID", text: Binding(
-                            get: { vm.customContestName },
-                            set: { vm.customContestName = $0.uppercased() }
-                        ))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.35))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .frame(width: 92)
-                        .background(Color.black.opacity(0.55))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.55), lineWidth: 1)
-                        )
-                        .cornerRadius(4)
-                    }
-                }
+                .foregroundColor(vm.isContestModeOn ? .black : Color(white: 0.72))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(vm.isContestModeOn ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(vm.isContestModeOn ? Color(red: 1.0, green: 0.84, blue: 0.35) : Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .cornerRadius(4)
             }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help(vm.isContestModeOn
+                  ? "Contest Mode ON (\(vm.activeContestId.isEmpty ? "Enter manual contest ID below" : vm.activeContestId)) — click to turn off"
+                  : "Enable Contest Mode (choose preset or custom Contest ID for all logged QSOs)")
 
             Spacer(minLength: 2)
 
@@ -373,9 +351,81 @@ struct AudioBarView: View {
             }
             .buttonStyle(.plain)
             .help("Settings & OrdnanceOS Team Sync (⌘,)")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+
+            // Dedicated Contest Mode selector bar: always visible and never clipped when Contest Mode is ON.
+            if vm.isContestModeOn {
+                Divider().background(Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.30))
+                HStack(spacing: 10) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trophy.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
+                        Text("CONTEST MODE ACTIVE")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.25))
+                    }
+
+                    Picker("Contest", selection: $vm.selectedContestPreset) {
+                        ForEach(EngineViewModel.contestPresets, id: \.self) { preset in
+                            Text(preset).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 175)
+                    .controlSize(.small)
+
+                    if vm.selectedContestPreset == "Manual..." {
+                        TextField("Enter Manual Contest ID (e.g. OH-QSO-PARTY)", text: Binding(
+                            get: { vm.customContestName },
+                            set: { vm.customContestName = $0.uppercased() }
+                        ))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(Color(red: 1.0, green: 0.88, blue: 0.40))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .frame(width: 240)
+                        .background(Color.black.opacity(0.65))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.75), lineWidth: 1)
+                        )
+                        .cornerRadius(4)
+                    }
+
+                    if !vm.activeContestId.isEmpty {
+                        Text("Tagging QSOs: <CONTEST_ID> = \(vm.activeContestId)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Color.cyan)
+                            .lineLimit(1)
+                    } else {
+                        Text("Enter a custom contest name to tag new QSOs")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Color.orange)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Button("Turn Off") {
+                        vm.isContestModeOn = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.12))
+                    .cornerRadius(4)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color(red: 0.13, green: 0.10, blue: 0.04))
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
         .background(Color(red: 0.065, green: 0.085, blue: 0.12))
         .overlay(
             Rectangle()

@@ -57,7 +57,8 @@ public:
                         const std::string& freq_mhz,
                         const std::string& band);
 
-    /// @brief Forces the next TX character to open a fresh `[HH:MMZ TX]` bubble (e.g., for a new FIFO line).
+    /// @brief Marks a line boundary between queued TX lines; only closes the active TX bubble if
+    ///        the previous line ended with a configured End-of-Turn ProSign (`EE`, `BK`, `K`, `KN`, `AR`, `SK`, or custom).
     void begin_tx_turn();
 
     /// @brief Closes the active RX bubble so the next incoming RX text opens a fresh bubble (e.g., on retune/SNAP).
@@ -111,12 +112,14 @@ private:
     uint64_t next_id_ = 1;
     /// @brief Minimum `ChatMessage::id` shown in `visible_snapshot()` (advanced by viewport-only clear).
     uint64_t visible_start_id_ = 0;
-    /// @brief When `true`, the next `append_tx_char()` starts a new TX bubble instead of appending.
-    bool force_new_tx_bubble_ = false;
-    /// @brief When `true`, the previous RX bubble ended with an explicit End-of-Turn ProSign (`K`/`KN`/`AR`/`SK`/`EE`).
+    /// @brief When `true`, the next non-space TX character inserts a single space separator inside the same TX bubble.
+    bool pending_tx_word_space_ = false;
+    /// @brief When `true`, the previous TX bubble ended with an explicit End-of-Turn ProSign (`K`/`KN`/`AR`/`SK`/`EE`/`BK`).
+    bool tx_turn_closed_ = false;
+    /// @brief When `true`, the previous RX bubble ended with an explicit End-of-Turn ProSign (`K`/`KN`/`AR`/`SK`/`EE`/`BK`).
     bool rx_turn_closed_ = false;
-    /// @brief Uppercase ProSign tokens that close an RX conversational turn upon word-boundary completion.
-    std::vector<std::string> end_of_turn_prosigns_{"K", "KN", "AR", "SK", "EE"};
+    /// @brief Uppercase ProSign tokens that close an RX or TX conversational turn upon word-boundary completion.
+    std::vector<std::string> end_of_turn_prosigns_{"K", "KN", "AR", "SK", "EE", "BK"};
 
     /// @brief Maximum number of chat bubbles retained in RAM before oldest entries are evicted.
     static constexpr size_t kMaxSessionMessages = 500;

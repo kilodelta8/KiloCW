@@ -1,0 +1,12 @@
+/Users/john/Dev/KiloCW/build-macos-x64/CMakeFiles/test.dir
+/Users/john/Dev/KiloCW/build-macos-x64/CMakeFiles/edit_cache.dir
+/Users/john/Dev/KiloCW/build-macos-x64/CMakeFiles/rebuild_cache.dir
+/Users/john/Dev/KiloCW/build-macos-x64/core/CMakeFiles/kilocw_core.dir
+/Users/john/Dev/KiloCW/build-macos-x64/core/CMakeFiles/kilocw_core_tests.dir
+/Users/john/Dev/KiloCW/build-macos-x64/core/CMakeFiles/test.dir
+/Users/john/Dev/KiloCW/build-macos-x64/core/CMakeFiles/edit_cache.dir
+/Users/john/Dev/KiloCW/build-macos-x64/core/CMakeFiles/rebuild_cache.dir
+/Users/john/Dev/KiloCW/build-macos-x64/platform/macos/CMakeFiles/kilocw_macos_resources.dir
+/Users/john/Dev/KiloCW/build-macos-x64/platform/macos/CMakeFiles/test.dir
+/Users/john/Dev/KiloCW/build-macos-x64/platform/macos/CMakeFiles/edit_cache.dir
+/Users/john/Dev/KiloCW/build-macos-x64/platform/macos/CMakeFiles/rebuild_cache.dir

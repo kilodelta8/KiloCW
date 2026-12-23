@@ -115,7 +115,7 @@ struct ProSignItem: Identifiable, Codable, Equatable {
         ProSignItem(code: "SK", meaning: "End of Work", formattedToken: "SK", isEndOfTurn: true),
         ProSignItem(code: "KN", meaning: "Go Ahead Specific Station", formattedToken: "KN", isEndOfTurn: true),
         ProSignItem(code: "K", meaning: "Invitation to Transmit (Over)", formattedToken: "K", isEndOfTurn: true),
-        ProSignItem(code: "BK", meaning: "Break-In", formattedToken: "BK", isEndOfTurn: false),
+        ProSignItem(code: "BK", meaning: "Break-In", formattedToken: "BK", isEndOfTurn: true),
         ProSignItem(code: "CQ", meaning: "General Call", formattedToken: "CQ", isEndOfTurn: false),
     ]
 }
@@ -450,16 +450,23 @@ final class EngineViewModel: ObservableObject {
     static let availableModes: [String] = ["CW", "SSB", "USB", "LSB", "AM", "FM", "FT8", "JS8", "RTTY", "PSK31", "DATA"]
     /// @brief Supported contest presets selectable when Contest Mode is toggled ON.
     static let contestPresets: [String] = [
-        "POTA", "SOTA", "SKCC WES", "SKCC SKS", "NAQCC Sprint", "FISTS Sprint",
-        "CWT", "SST", "ARRL Field Day", "Winter Field Day", "ARRL Sweepstakes CW",
-        "CQ WW CW", "CQ WPX CW", "IARU HF", "Ohio QSO Party", "Manual..."
+        "POTA", "SOTA", "CWT", "SST", "SKCC WES", "SKCC SKS",
+        "NAQCC Sprint", "FISTS Sprint", "ARRL Field Day", "Winter Field Day",
+        "ARRL Sweepstakes CW", "CQ WW CW", "CQ WPX CW", "IARU HF",
+        "Ohio QSO Party", "Manual..."
     ]
     /// @brief Master Contest Mode toggle in the top bar; persists across consecutive QSOs until turned off.
-    @Published var isContestModeOn: Bool = false
+    @Published var isContestModeOn: Bool = false {
+        didSet { UserDefaults.standard.set(isContestModeOn, forKey: "kilocw.contest.enabled") }
+    }
     /// @brief Selected preset from `contestPresets` when `isContestModeOn` is enabled.
-    @Published var selectedContestPreset: String = "POTA"
+    @Published var selectedContestPreset: String = "POTA" {
+        didSet { UserDefaults.standard.set(selectedContestPreset, forKey: "kilocw.contest.preset") }
+    }
     /// @brief Custom user-entered contest name when `selectedContestPreset == "Manual..."`.
-    @Published var customContestName: String = ""
+    @Published var customContestName: String = "" {
+        didSet { UserDefaults.standard.set(customContestName, forKey: "kilocw.contest.customName") }
+    }
     /// @brief Active filter applied to the QSO log list (`""` = All QSOs, or specific contest ID).
     @Published var qsoContestFilter: String = ""
     /// @brief Active callsign text field input in `QsoLoggerView`.
@@ -688,6 +695,13 @@ final class EngineViewModel: ObservableObject {
         }
         autoClearChatOnQsoLogged = d.bool(forKey: "kilocw.autoClearOnQso")
         autoClearChatOnSignalLock = d.bool(forKey: "kilocw.autoClearOnSignalLock")
+        isContestModeOn = d.bool(forKey: "kilocw.contest.enabled")
+        if let preset = d.string(forKey: "kilocw.contest.preset"), !preset.isEmpty {
+            selectedContestPreset = preset
+        }
+        if let custom = d.string(forKey: "kilocw.contest.customName") {
+            customContestName = custom
+        }
         if let cm = WaterfallColorMapOption(rawValue: d.integer(forKey: "kilocw.colorMap")) {
             waterfallColorMap = cm
         }

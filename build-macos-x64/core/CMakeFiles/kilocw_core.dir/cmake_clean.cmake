@@ -1,0 +1,43 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/kilocw_core.dir/src/adif/adif_logger.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/adif/adif_logger.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/chat/chat_transcript.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/chat/chat_transcript.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/diagnostics/error_reporter.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/diagnostics/error_reporter.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/biquad.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/biquad.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/cw_decoder.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/cw_decoder.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/fft.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/fft.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/goertzel.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/goertzel.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/morse_table.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/morse_table.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/rx_pipeline.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/rx_pipeline.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/dsp/test_signal.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/dsp/test_signal.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/engine.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/engine.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/keyer/keyer_registry.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/keyer/keyer_registry.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/keyer/serial_keyer.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/keyer/serial_keyer.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/keyer/sidetone_keyer.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/keyer/sidetone_keyer.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/keyer/tx_queue.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/keyer/tx_queue.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/kilocw_bridge.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/kilocw_bridge.cpp.o.d"
+  "CMakeFiles/kilocw_core.dir/src/net/ordnance_sync.cpp.o"
+  "CMakeFiles/kilocw_core.dir/src/net/ordnance_sync.cpp.o.d"
+  "libkilocw_core.a"
+  "libkilocw_core.pdb"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang CXX)
+  include(CMakeFiles/kilocw_core.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

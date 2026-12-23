@@ -1,0 +1,1 @@
+/usr/bin/c++  -arch x86_64 -mmacosx-version-min=13.0 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/kilocw_core_tests.dir/tests/test_core.cpp.o -o kilocw_core_tests  libkilocw_core.a

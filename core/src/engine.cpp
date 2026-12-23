@@ -45,7 +45,11 @@ KiloCWEngine::KiloCWEngine(int sample_rate)
     // Wire decoded RX text callback (invoked under rx_mu_) to raw text buffer, chat transcript, and optional TX WPM sync.
     rx_pipeline_.set_text_callback([this](const std::string& text) {
         rx_text_buffer_ += text;
-        chat_transcript_.append_rx(text, operating_freq_mhz_, operating_band_);
+        // Suppress RX chat appends while half-duplex TX is actively keying so sidetone pickup
+        // or background test signals cannot shatter an ongoing TX bubble per character.
+        if (!tx_queue_.is_transmitting()) {
+            chat_transcript_.append_rx(text, operating_freq_mhz_, operating_band_);
+        }
         // When TX-sync-to-RX is enabled, mirror estimated RX WPM onto both software TX queue and hardware serial keyer.
         if (tx_sync_to_rx_.load(std::memory_order_relaxed)) {
             const float rx_wpm = rx_pipeline_.telemetry().estimated_wpm;

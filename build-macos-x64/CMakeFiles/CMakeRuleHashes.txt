@@ -1,0 +1,2 @@
+# Hashes of file build rules.
+e91a79190b842202aa5b21477afdb99a platform/macos/CMakeFiles/kilocw_macos_resources
