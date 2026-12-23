@@ -1,50 +1,40 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/QsoLoggerView.swift
 // @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: Collapsible QSL/ADIF 3.1.4 logger pane with UTC clock, Date/Contest grouping, and filtered ADIF export.
+// @date: 2026-12-23
+// @description: Collapsible QSL/ADIF 3.1.4 logger pane with interactive Band/Mode squares, separate Name/QTH/Notes fields, Enter-key progression, Contest filtering, native log printing, and filtered ADIF export.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import SwiftUI
 
 /// @brief Collapsible right-hand pane (`Cmd+L`) for keyboard-first QSL / ADIF 3.1.4 logging
-///        with sticky frequency & Contest ID, UTC Date/Contest grouping, and filtered ADIF export.
+///        with interactive Band & Mode squares, separate Name/QTH/Notes fields, Enter-key progression,
+///        Contest filtering & Date/Contest grouping, native macOS log printing, and filtered ADIF export.
 struct QsoLoggerView: View {
     // MARK: - Observed ViewModel & Focus/UI State
 
-    /// @brief Shared ViewModel managing UTC clock, QSO draft fields, logbook records, and ADIF export.
     @ObservedObject var vm: EngineViewModel
 
-    /// @brief Focusable entry fields for Enter/Tab form progression.
+    /// @brief Focusable entry fields in strict Tab / Enter progression order.
     private enum Field: Hashable {
-        /// @brief Sticky operating frequency in MHz (derives band).
         case freq
-        /// @brief Optional sticky ADIF `<CONTEST_ID>` tag (e.g. `POTA`, `SOTA`, `CWT`).
-        case contest
-        /// @brief Worked station callsign (uppercase; stamps `qsoTimeOn`).
         case callsign
-        /// @brief Received signal report (`RST_RCVD`, default `599`).
         case rstRcvd
-        /// @brief Sent signal report (`RST_SENT`, default `599`).
         case rstSent
-        /// @brief Freeform comment/QTH/name field (Enter commits the QSO).
+        case name
+        case qth
         case notes
     }
 
-    /// @brief Active keyboard focus target inside the QSO form.
     @FocusState private var focusedField: Field?
-    /// @brief Controls presentation of the ADIF export popover.
     @State private var showExportPopover: Bool = false
-    /// @brief Collapsed accordion group keys (`"date:YYYYMMDD"` or `"contest:NAME"`).
     @State private var collapsedGroups = Set<String>()
-    /// @brief Focus triggers selecting digit 0 inside `SmartRstField` for RST Rcvd & RST Sent.
     @State private var rstRcvdFocusTrigger: Int = 0
     @State private var rstSentFocusTrigger: Int = 0
 
     // MARK: - UTC Formatting & QSO Grouping Helpers
 
-    /// @brief Formats compact ADIF `YYYYMMDD` date strings as human-readable `YYYY-MM-DD`.
     private var formattedUtcDate: String {
         guard vm.utcDate.count == 8 else { return vm.utcDate }
         let y = vm.utcDate.prefix(4)
@@ -53,9 +43,6 @@ struct QsoLoggerView: View {
         return "\(y)-\(m)-\(d)"
     }
 
-    /// @brief Formats compact ADIF `HHMMSS` UTC timestamps as `HH:MM:SS`.
-    /// @param hhmmss Six-character UTC time string (`HHMMSS`).
-    /// @return Colon-delimited `HH:MM:SS` string, or the raw input if length != 6.
     private func formatUtcTime(_ hhmmss: String) -> String {
         guard hhmmss.count == 6 else { return hhmmss }
         let h = hhmmss.prefix(2)
@@ -64,25 +51,41 @@ struct QsoLoggerView: View {
         return "\(h):\(m):\(s)"
     }
 
-    /// @brief Accordion section model pairing a stable group key and display title with its QSO records.
+    /// @brief Displayed band badge text (`OOB` when non-empty frequency falls outside amateur allocations).
+    private var bandBadgeLabel: String {
+        if !vm.derivedBand.isEmpty {
+            return vm.derivedBand
+        }
+        return vm.stickyFreqMhz.trimmingCharacters(in: .whitespaces).isEmpty ? "—" : "OOB"
+    }
+
+    private var isOutOfBand: Bool {
+        vm.derivedBand.isEmpty && !vm.stickyFreqMhz.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     private struct QsoGroup: Identifiable {
-        /// @brief Unique section identifier prefixed by grouping mode (`date:` or `contest:`).
         let key: String
-        /// @brief Section header title (`YYYY-MM-DD` or uppercase Contest ID).
         let title: String
-        /// @brief Logged QSO records belonging to this section.
         let records: [QsoRecordModel]
-        /// @brief Stable `Identifiable` key backed by `key`.
         var id: String { key }
     }
 
-    /// @brief Groups `vm.recentQsos` either by UTC Date (newest first) or alphabetically by `<CONTEST_ID>`
-    ///        (with general non-contest QSOs pinned to the bottom).
+    /// @brief Filtered QSO list honoring the optional Contest filter dropdown above the log list.
+    private var filteredQsos: [QsoRecordModel] {
+        let f = vm.qsoContestFilter.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !f.isEmpty else { return vm.recentQsos }
+        return vm.recentQsos.filter {
+            $0.contestId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == f
+        }
+    }
+
+    /// @brief Groups `filteredQsos` by UTC Date (newest first) or by `<CONTEST_ID>`.
     private var groupedQsos: [QsoGroup] {
+        let source = filteredQsos
         switch vm.logGroupMode {
         case .date:
             var dict: [String: [QsoRecordModel]] = [:]
-            for rec in vm.recentQsos {
+            for rec in source {
                 let k = rec.qsoDate.isEmpty ? "00000000" : rec.qsoDate
                 dict[k, default: []].append(rec)
             }
@@ -94,7 +97,7 @@ struct QsoLoggerView: View {
 
         case .contest:
             var dict: [String: [QsoRecordModel]] = [:]
-            for rec in vm.recentQsos {
+            for rec in source {
                 let c = rec.contestId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 let k = c.isEmpty ? "GENERAL / NO CONTEST" : c
                 dict[k, default: []].append(rec)
@@ -111,7 +114,6 @@ struct QsoLoggerView: View {
 
     // MARK: - View Body
 
-    /// @brief QSL header, UTC clock strip, QSO entry form, and grouped log list.
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -129,15 +131,53 @@ struct QsoLoggerView: View {
 
                 Spacer()
 
+                Menu {
+                    Button("Print ALL QSOs (\(vm.recentQsos.count))…") {
+                        vm.printQsoLog(contestId: nil)
+                    }
+                    Divider()
+                    if !vm.activeContestId.isEmpty {
+                        Button("Print Active Contest (\(vm.activeContestId))…") {
+                            vm.printQsoLog(contestId: vm.activeContestId)
+                        }
+                    }
+                    if vm.loggedContestIDs.isEmpty {
+                        Text("No Contest Logs Yet")
+                    } else {
+                        Menu("Print Specific Contest…") {
+                            ForEach(vm.loggedContestIDs, id: \.self) { cid in
+                                Button(cid) {
+                                    vm.printQsoLog(contestId: cid)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "printer")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Print")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundColor(Color.cyan)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(4)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Print ALL QSOs or a specific Contest log via native macOS Print")
+
                 Button(action: { showExportPopover.toggle() }) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("Export ADIF")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("ADIF")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     }
                     .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(Color.white.opacity(0.08))
                     .cornerRadius(4)
@@ -169,9 +209,16 @@ struct QsoLoggerView: View {
                         .font(.system(size: 9.5, design: .monospaced))
                         .foregroundColor(Color(white: 0.55))
                     Spacer()
-                    Text("OFF: \(formatUtcTime(vm.utcTime))Z")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundColor(Color(white: 0.55))
+                    if !vm.activeContestId.isEmpty {
+                        Text("CONTEST: \(vm.activeContestId)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.25))
+                            .lineLimit(1)
+                    } else {
+                        Text("OFF: \(formatUtcTime(vm.utcTime))Z")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundColor(Color(white: 0.55))
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -180,78 +227,85 @@ struct QsoLoggerView: View {
 
             Divider().background(Color.white.opacity(0.08))
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("FREQ (MHz)")
+                        Text("FREQ (MHz / kHz)")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color(white: 0.52))
                         TextField("7.030", text: Binding(
                             get: { vm.stickyFreqMhz },
                             set: { vm.stickyFreqMhz = CutNumberConverter.sanitizeNumeric($0, allowDecimal: true, maxLength: 10) }
                         ))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color.cyan)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.55))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(focusedField == .freq ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
-                            )
-                            .cornerRadius(4)
-                            .focused($focusedField, equals: .freq)
-                            .onSubmit { focusedField = .callsign }
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundColor(Color.cyan)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.55))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(focusedField == .freq ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
+                        )
+                        .cornerRadius(4)
+                        .focused($focusedField, equals: .freq)
+                        .onSubmit { focusedField = .callsign }
                     }
 
+                    // Interactive Band Square (160m .. 70cm)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("BAND")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color(white: 0.52))
-                        Text(vm.derivedBand.isEmpty ? "—" : vm.derivedBand)
-                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
-                            .frame(width: 48, height: 26)
-                            .background(Color.white.opacity(0.06))
-                            .cornerRadius(4)
+                        Menu {
+                            ForEach(BandPreset.all) { preset in
+                                Button("\(preset.band)  (\(preset.defaultCwFreqMhz) MHz)") {
+                                    vm.selectBandPreset(preset)
+                                }
+                            }
+                        } label: {
+                            Text(bandBadgeLabel)
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundColor(isOutOfBand ? Color.red : Color(red: 1.0, green: 0.72, blue: 0.14))
+                                .frame(width: 52, height: 26)
+                                .background(isOutOfBand ? Color.red.opacity(0.16) : Color.white.opacity(0.08))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .stroke(isOutOfBand ? Color.red.opacity(0.6) : Color.white.opacity(0.14), lineWidth: 1)
+                                )
+                                .cornerRadius(4)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Click to pick an amateur radio band (auto-fills standard CW starting frequency)")
                     }
 
+                    // Interactive Mode Square (CW, SSB, USB, LSB, AM, FM, FT8, JS8, RTTY, PSK31, DATA)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("MODE")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color(white: 0.52))
-                        Text("CW")
-                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(.green)
-                            .frame(width: 38, height: 26)
-                            .background(Color.white.opacity(0.06))
-                            .cornerRadius(4)
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("CONTEST ID (OPTIONAL • STICKY)")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Color(white: 0.50))
-                        TextField("POTA / SOTA / CWT / FIELD-DAY", text: Binding(
-                            get: { vm.stickyContestId },
-                            set: { vm.stickyContestId = $0.uppercased() }
-                        ))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Color(red: 0.65, green: 0.90, blue: 1.0))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.5))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(focusedField == .contest ? Color.cyan : Color.white.opacity(0.12), lineWidth: 1)
-                        )
-                        .cornerRadius(4)
-                        .focused($focusedField, equals: .contest)
-                        .onSubmit { focusedField = .callsign }
+                        Menu {
+                            ForEach(EngineViewModel.availableModes, id: \.self) { mode in
+                                Button(mode) {
+                                    vm.selectedMode = mode
+                                }
+                            }
+                        } label: {
+                            Text(vm.selectedMode)
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(.green)
+                                .frame(width: 48, height: 26)
+                                .background(Color.white.opacity(0.08))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                                )
+                                .cornerRadius(4)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Click to select operating mode (persisted to ADIF <MODE>)")
                     }
                 }
 
@@ -313,7 +367,7 @@ struct QsoLoggerView: View {
                             text: $vm.rstSentInput,
                             focusTrigger: rstSentFocusTrigger,
                             onAdvanceNext: {
-                                focusedField = .notes
+                                focusedField = .name
                             }
                         )
                         .frame(height: 18)
@@ -328,11 +382,55 @@ struct QsoLoggerView: View {
                     }
                 }
 
+                // Separate NAME and QTH fields (ADIF <NAME> and <QTH>)
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("NAME")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Color(white: 0.55))
+                        TextField("Operator", text: $vm.nameInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(focusedField == .name ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .cornerRadius(4)
+                            .focused($focusedField, equals: .name)
+                            .onSubmit { focusedField = .qth }
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("QTH")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Color(white: 0.55))
+                        TextField("City, ST", text: $vm.qthInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(focusedField == .qth ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .cornerRadius(4)
+                            .focused($focusedField, equals: .qth)
+                            .onSubmit { focusedField = .notes }
+                    }
+                }
+
+                // Final NOTES field: Enter immediately logs the QSO and resets focus back to Callsign.
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("NAME / QTH / NOTES")
+                    Text("NOTES")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundColor(Color(white: 0.55))
-                    TextField("Name, QTH, rig… (Enter to log)", text: $vm.notesInput)
+                    TextField("Rig, power, notes… (Enter to log)", text: $vm.notesInput)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundColor(.white)
@@ -380,10 +478,6 @@ struct QsoLoggerView: View {
 
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Text("GROUP BY")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color(white: 0.55))
-
                     Picker("", selection: $vm.logGroupMode) {
                         ForEach(QsoGroupMode.allCases) { mode in
                             Text(mode.rawValue).tag(mode)
@@ -392,17 +486,31 @@ struct QsoLoggerView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.mini)
+                    .frame(width: 112)
 
-                    Spacer()
+                    Spacer(minLength: 4)
+
+                    Picker("", selection: $vm.qsoContestFilter) {
+                        Text("All QSOs").tag("")
+                        ForEach(vm.loggedContestIDs, id: \.self) { cid in
+                            Text(cid).tag(cid)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.mini)
+                    .frame(maxWidth: 128)
+                    .help("Filter QSO list by Contest ID")
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(Color(red: 0.07, green: 0.09, blue: 0.13))
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        if vm.recentQsos.isEmpty {
-                            Text("No QSOs logged yet.\nAuto-saves atomically to ~/Documents/KiloCW/kilocw_log.adi")
+                        if filteredQsos.isEmpty {
+                            Text(vm.recentQsos.isEmpty
+                                 ? "No QSOs logged yet.\nAuto-saves atomically to ~/Documents/KiloCW/kilocw_log.adi"
+                                 : "No QSOs match contest filter '\(vm.qsoContestFilter)'.")
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundColor(Color(white: 0.42))
                                 .padding(10)
@@ -462,7 +570,6 @@ struct QsoLoggerView: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        // Defer focus return briefly so SwiftUI finishes clearing the committed form first.
         .onChange(of: vm.qsoFocusCallsignTrigger) { _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
                 focusedField = .callsign
@@ -471,12 +578,14 @@ struct QsoLoggerView: View {
     }
 }
 
-/// @brief Compact two-line summary card displaying a single logged QSO (callsign, contest badge, band/mode, UTC time, RST, comment).
+/// @brief Compact two-line summary card displaying a single logged QSO (callsign, contest badge, band/mode, UTC time, RST, Name, QTH, comment).
 private struct QsoRowCard: View {
-    /// @brief Immutable QSO record rendered inside a Date or Contest accordion section.
     let qso: QsoRecordModel
 
-    /// @brief Renders primary identity row (callsign, contest pill, band, UTC) above secondary RST and comment details.
+    private var detailsLine: String {
+        [qso.name, qso.qth, qso.comment].filter { !$0.isEmpty }.joined(separator: " • ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
@@ -504,10 +613,10 @@ private struct QsoRowCard: View {
                 Text("S:\(qso.rstSent) R:\(qso.rstRcvd)")
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundColor(Color(white: 0.6))
-                if !qso.comment.isEmpty {
-                    Text(qso.comment)
+                if !detailsLine.isEmpty {
+                    Text(detailsLine)
                         .font(.system(size: 9, design: .monospaced))
-                        .foregroundColor(Color(white: 0.5))
+                        .foregroundColor(Color(white: 0.55))
                         .lineLimit(1)
                 }
             }
@@ -519,30 +628,17 @@ private struct QsoRowCard: View {
     }
 }
 
-/// @brief 3-Scope Filtered ADIF 3.1.4 Export Popover supporting:
-///        - All QSOs
-///        - By Contest (`<CONTEST_ID>`)
-///        - By Date Range (UTC)
+/// @brief 3-Scope Filtered ADIF 3.1.4 Export Popover supporting All QSOs, By Contest, and By Date Range (UTC).
 private struct FilteredAdifExportPopover: View {
-    // MARK: - Bindings & Scope State
-
-    /// @brief Shared ViewModel dispatching the chosen native `NSSavePanel` ADIF export routine.
     @ObservedObject var vm: EngineViewModel
-    /// @brief Popover visibility binding dismissed prior to opening the modal save panel.
     @Binding var isPresented: Bool
 
-    /// @brief Available ADIF export filtering scopes.
     private enum ExportScope: Int, CaseIterable, Identifiable {
-        /// @brief Export every QSO stored in the persistent logbook.
         case all = 0
-        /// @brief Export only QSOs matching a chosen `<CONTEST_ID>`.
         case byContest = 1
-        /// @brief Export only QSOs falling within an inclusive UTC date interval.
         case byDateRange = 2
 
-        /// @brief Stable `Identifiable` integer raw value.
         var id: Int { rawValue }
-        /// @brief Segmented control display label for each export scope.
         var label: String {
             switch self {
             case .all: return "All QSOs"
@@ -552,18 +648,11 @@ private struct FilteredAdifExportPopover: View {
         }
     }
 
-    /// @brief Active export scope selected in the segmented picker.
     @State private var scope: ExportScope = .all
-    /// @brief Selected `<CONTEST_ID>` value when `scope == .byContest`.
     @State private var selectedContest: String = ""
-    /// @brief Inclusive start date for UTC date-range export (defaults to 7 days prior).
     @State private var startDate: Date = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-    /// @brief Inclusive end date for UTC date-range export (defaults to today).
     @State private var endDate: Date = Date()
 
-    // MARK: - View Body
-
-    /// @brief Renders the segmented scope selector, scope-specific filter controls, and Cancel/Export action buttons.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("EXPORT ADIF 3.1.4")
@@ -581,13 +670,13 @@ private struct FilteredAdifExportPopover: View {
 
             switch scope {
             case .all:
-                Text("Exports all \(vm.qsoCount) QSO(s) including <CONTEST_ID> and embedded chat <NOTES>.")
+                Text("Exports all \(vm.qsoCount) QSO(s) including <NAME>, <QTH>, <CONTEST_ID>, and embedded chat <NOTES>.")
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundColor(.secondary)
 
             case .byContest:
                 if vm.loggedContestIDs.isEmpty {
-                    Text("No Contest IDs logged yet. Enter a Contest ID (e.g. POTA, CWT) before logging QSOs.")
+                    Text("No Contest IDs logged yet. Toggle Contest Mode in the top bar before logging QSOs.")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(.orange)
                 } else {

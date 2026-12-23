@@ -56,6 +56,19 @@ public:
     /// @return Lock pitch in Hz.
     float lock_frequency() const noexcept { return lock_freq_hz_; }
 
+    /// @brief Sets the narrowband CW filter passband width in Hertz (`50..750 Hz`).
+    /// @param bw_hz Desired passband width in Hz.
+    void set_filter_bandwidth_hz(float bw_hz);
+
+    /// @brief Returns the active narrowband CW filter passband width in Hertz.
+    float filter_bandwidth_hz() const noexcept { return filter_bandwidth_hz_; }
+
+    /// @brief Finds the nearest identifiable CW signal peak above the noise floor relative to @p ref_hz.
+    /// @param ref_hz Current cursor frequency in Hz.
+    /// @param out_peak_hz Receives the sub-bin refined peak frequency in `[kWaterfallMinHz, kWaterfallMaxHz]`.
+    /// @return `true` if a distinct CW signal peak was found; `false` if only noise is present.
+    bool find_nearest_signal_peak_hz(float ref_hz, float& out_peak_hz) const;
+
     /// @brief Sets the minimum SNR squelch threshold forwarded to the CW decoder.
     /// @param snr_db Squelch threshold in decibels.
     void set_squelch_db(float snr_db);
@@ -99,6 +112,8 @@ private:
     int sample_rate_ = kDefaultSampleRate;
     /// @brief Tuned CW tone lock frequency in Hertz.
     float lock_freq_hz_ = kDefaultSidetoneHz;
+    /// @brief Configured CW filter passband width in Hertz (`50..750 Hz`).
+    float filter_bandwidth_hz_ = 200.0f;
 
     // Decimation by 4 for sharp 300-1200 Hz waterfall FFT (12 kHz -> 2048-pt FFT = 5.86 Hz/bin)
     /// @brief Integer decimation factor applied prior to the waterfall FFT.
@@ -127,6 +142,10 @@ private:
     std::vector<float> fft_mag_db_;
     /// @brief Interpolated 256-bin waterfall row covering `[kWaterfallMinHz, kWaterfallMaxHz]`.
     std::array<float, kWaterfallBins> wf_row_{};
+    /// @brief Fast-attack / slow-decay smoothed waterfall spectrum used by nearest-signal SNAP peak detection.
+    std::array<float, kWaterfallBins> wf_smooth_db_{};
+    /// @brief True once at least one waterfall FFT frame has populated `wf_smooth_db_`.
+    bool wf_smooth_valid_ = false;
     /// @brief Radix-2 FFT engine instance for waterfall spectral analysis.
     RealFFT fft_;
 

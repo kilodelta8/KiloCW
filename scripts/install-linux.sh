@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #---------------------------------------------
 # @file: scripts/install-linux.sh
-# @author: John S. Durham
-# @date: 2026-12-17
-# @description: Interactive Ubuntu/Debian/OrdnanceOS Linux installer for KiloCW v1.0.0-Alpha (GTK4 GUI + CLI) and ESP32-S3 keyer firmware flasher.
+# @author: John Durham (KD8UFZ)
+# @date: 2026-12-23
+# @description: Interactive Ubuntu/Debian/OrdnanceOS Linux installer for KiloCW v1.1.1-Alpha (GTK4 GUI + CLI) and ESP32-S3 keyer firmware flasher.
 # @andMore: Never installs llvm unless host is verified OrdnanceOS with explicit ORDNANCE_AI_OPT_IN=1.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
@@ -188,7 +188,7 @@ bootstrap_linux_prerequisites
 if [[ -z "${ACTION}" ]]; then
     if [[ -t 0 ]]; then
         printf "\n\033[1;33m======================================================\033[0m\n"
-        printf "\033[1;36m  KiloCW v1.0.0-Alpha — Linux Installer & Keyer Tool\033[0m\n"
+        printf "\033[1;36m  KiloCW v1.1.1-Alpha — Linux Installer & Keyer Tool\033[0m\n"
         printf "\033[1;33m======================================================\033[0m\n"
         printf "  [1] Install / Update KiloCW Desktop App\n"
         printf "  [2] Flash Proprietary KiloCW Keyer Firmware (ESP32-S3)\n"
@@ -314,7 +314,7 @@ EOF
         fi
     fi
 
-    log "KiloCW v1.0.0-Alpha installed successfully to ${bin_dir}/kilocw!"
+    log "KiloCW v1.1.1-Alpha installed successfully to ${bin_dir}/kilocw!"
     log "Hicolor icons installed under ${icon_root}/<size>/apps/kilocw.png"
     log "Desktop launcher created at ${app_dir}/kilocw.desktop (Normal click = GTK4 GUI | Hold Shift or --cli = Terminal mode)"
 }

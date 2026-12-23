@@ -60,6 +60,9 @@ public:
     /// @brief Forces the next TX character to open a fresh `[HH:MMZ TX]` bubble (e.g., for a new FIFO line).
     void begin_tx_turn();
 
+    /// @brief Closes the active RX bubble so the next incoming RX text opens a fresh bubble (e.g., on retune/SNAP).
+    void begin_new_rx_turn();
+
     /// @brief Marks the current end of the transcript as the boundary starting the next QSO.
     /// @note Subsequent calls to `format_active_qso_notes()` will include only messages added after this point.
     void mark_qso_boundary();
@@ -68,12 +71,23 @@ public:
     /// @return Multi-line transcript snippet with UTC timestamps and RX/TX tags, or empty string if none exist.
     std::string format_active_qso_notes() const;
 
-    /// @brief Clears all session messages and resets QSO boundary and RX pause tracking.
+    /// @brief Hides all currently visible messages from the viewport without deleting underlying session history.
+    void hide_visible_messages();
+
+    /// @brief Clears all session messages and resets QSO boundary, viewport filter, and turn tracking.
     void clear();
 
     /// @brief Returns a thread-safe copy of all chat bubbles currently buffered in RAM.
     /// @return Vector of `ChatMessage` entries in chronological order.
     std::vector<ChatMessage> snapshot() const;
+
+    /// @brief Returns only chat bubbles visible after the most recent viewport-only clear (`hide_visible_messages`).
+    std::vector<ChatMessage> visible_snapshot() const;
+
+    /// @brief Validates whether a decoded token matches an ITU amateur radio callsign (including portable `/P`, `/M`, `/QRP`, `/MM`).
+    /// @param raw_token Raw token string from the RX chat stream.
+    /// @return `true` if the token is a valid callsign and not a CW ProSign or common abbreviation.
+    static bool is_valid_callsign(const std::string& raw_token);
 
     /// @brief Returns the number of chat bubbles currently stored in the session buffer.
     /// @return Current message count.
@@ -95,6 +109,8 @@ private:
     size_t qso_start_index_ = 0;
     /// @brief Monotonically increasing identifier generator for new `ChatMessage` entries.
     uint64_t next_id_ = 1;
+    /// @brief Minimum `ChatMessage::id` shown in `visible_snapshot()` (advanced by viewport-only clear).
+    uint64_t visible_start_id_ = 0;
     /// @brief When `true`, the next `append_tx_char()` starts a new TX bubble instead of appending.
     bool force_new_tx_bubble_ = false;
     /// @brief When `true`, the previous RX bubble ended with an explicit End-of-Turn ProSign (`K`/`KN`/`AR`/`SK`/`EE`).

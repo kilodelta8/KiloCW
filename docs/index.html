@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <!--
   @file        docs/index.html
-  @author      John S. Durham
-  @date        2026-12-17
-  @description Dark-theme GitHub Pages landing page for KiloCW v1.0.0-Alpha with top-of-viewport warning banner, Alpha Testing Guide link, Doxygen API reference, and OrdnanceOS ecosystem links.
+  @author      John Durham (KD8UFZ)
+  @date        2026-12-23
+  @description Dark-theme GitHub Pages landing page for KiloCW v1.1.1-Alpha with top-of-viewport warning banner, platform readiness matrix, Alpha Testing Guide link, Doxygen API reference, and OrdnanceOS ecosystem links.
   @andMore     Matches the matte-black (#000000) and olive-drab (#556B2F) OrdnanceOS palette.
   @license     SPDX-License-Identifier: GPL-3.0-or-later
 -->
@@ -11,7 +11,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>KiloCW v1.0.0-Alpha — Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</title>
+  <title>KiloCW v1.1.1-Alpha — Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</title>
   <link rel="icon" type="image/png" href="./assets/icon.png" />
   <style>
     :root {
@@ -262,6 +262,82 @@
       font-size: 0.92rem;
     }
 
+    .status-section {
+      margin-top: 28px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+    }
+
+    .status-section h2 {
+      margin: 0 0 14px;
+      font-size: 1.08rem;
+      font-family: var(--mono);
+      color: var(--brass-bright);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+
+    .status-card {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+
+    .status-card.ready {
+      border-color: var(--olive-bright);
+      border-left: 4px solid #4cc36b;
+    }
+
+    .status-card.coming-soon {
+      border-left: 4px solid var(--warn-accent);
+    }
+
+    .status-card h3 {
+      margin: 0 0 6px;
+      font-size: 0.96rem;
+      font-family: var(--mono);
+      color: var(--text);
+    }
+
+    .status-pill {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 8px;
+      border-radius: 4px;
+      margin-bottom: 8px;
+    }
+
+    .status-pill.ready {
+      background: rgba(76, 195, 107, 0.16);
+      color: #6ee28d;
+      border: 1px solid rgba(76, 195, 107, 0.45);
+    }
+
+    .status-pill.coming-soon {
+      background: rgba(242, 169, 59, 0.14);
+      color: #f2a93b;
+      border: 1px solid rgba(242, 169, 59, 0.4);
+    }
+
+    .status-card p {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
     .preview {
       margin-top: 32px;
       background: var(--surface);
@@ -332,14 +408,14 @@
     <section class="hero">
       <img class="logo" src="./assets/icon.png" alt="KiloCW Emblem" />
       <div>
-        <p class="eyebrow">v1.0.0-Alpha &middot; OrdnanceOS Ecosystem &middot; GPL-3.0-or-later</p>
+        <p class="eyebrow">v1.1.1-Alpha &middot; OrdnanceOS Ecosystem &middot; GPL-3.0-or-later</p>
         <h1>Native Amateur Radio CW Decoder, Keyer &amp; ADIF 3.1.4 Logger</h1>
         <p class="lead">
-          Zero-dependency C++20 DSP core with native desktop front-ends for macOS (SwiftUI + Metal + CoreAudio AUHAL),
-          Linux (GTK4 + ALSA/PulseAudio + CLI), and Windows 10/11 (Win32 + Direct2D + WASAPI).
+          Zero-dependency C++20 DSP core with a native macOS desktop app (SwiftUI + low-power Metal + CoreAudio AUHAL)
+          ready for Alpha testing today, with Windows, Linux (Ubuntu/Debian/OrdnanceOS), and Raspberry Pi builds coming soon.
         </p>
         <div class="actions">
-          <a class="btn tester" href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Test KiloCW v1.0.0-Alpha</a>
+          <a class="btn tester" href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Test KiloCW v1.1.1-Alpha (macOS)</a>
           <a class="btn primary" href="./api/index.html">Browse API Reference</a>
           <a class="btn" href="https://github.com/kilodelta8/KiloCW/releases">Download Releases</a>
           <a class="btn" href="https://github.com/kilodelta8/KiloCW/blob/main/hardware/kilocw-keyer/README.md">ESP32-S3 Keyer Hub</a>
@@ -347,19 +423,45 @@
       </div>
     </section>
 
+    <section class="status-section" aria-label="Platform Readiness">
+      <h2>Platform Readiness Status</h2>
+      <div class="status-grid">
+        <article class="status-card ready">
+          <h3>macOS (Apple Silicon &amp; Intel)</h3>
+          <span class="status-pill ready">Ready for Consumer / Alpha Testing</span>
+          <p>Native SwiftUI + integrated-GPU Metal waterfall + CoreAudio AUHAL. Download <code>v1.1.1-Alpha</code> from Releases and follow the <a href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Alpha Testing Guide</a>.</p>
+        </article>
+        <article class="status-card coming-soon">
+          <h3>Windows 10/11 (x64)</h3>
+          <span class="status-pill coming-soon">Coming Soon &mdash; Not Ready for Consumer Testing Yet</span>
+          <p>Native Win32 + Direct2D + WASAPI build is under active internal development and not yet open for consumer alpha testing.</p>
+        </article>
+        <article class="status-card coming-soon">
+          <h3>Linux (Ubuntu / Debian / OrdnanceOS)</h3>
+          <span class="status-pill coming-soon">Coming Soon &mdash; Not Ready for Consumer Testing Yet</span>
+          <p>Native GTK4 + ALSA/PulseAudio build and <code>.deb</code> packaging are under active internal development and not yet ready for consumer testing.</p>
+        </article>
+        <article class="status-card coming-soon">
+          <h3>Raspberry Pi (ARM64)</h3>
+          <span class="status-pill coming-soon">Coming Soon &mdash; Not Ready for Consumer Testing Yet</span>
+          <p>Lightweight ARM64 portable field build for Raspberry Pi is planned and not yet ready for consumer testing.</p>
+        </article>
+      </div>
+    </section>
+
     <section class="grid">
       <article class="card">
         <h2>libkilocw_core (C++20)</h2>
         <p>
-          200&ndash;1,200 Hz waterfall FFT, cascaded biquad + Goertzel tone detector, adaptive 5&ndash;45 WPM decoder,
-          TX FIFO queue, raised-cosine sidetone, and atomic ADIF 3.1.4 logger exposed via <code>kilocw_bridge.h</code>.
+          200&ndash;1,200 Hz waterfall FFT, dynamic bandwidth bandpass + Goertzel detector, adaptive word-cohesion
+          5&ndash;45 WPM decoder, nearest-signal SNAP, ITU callsign parser, and atomic ADIF 3.1.4 logger via <code>kilocw_bridge.h</code>.
         </p>
       </article>
       <article class="card">
-        <h2>Native Audio &amp; GPU UI</h2>
+        <h2>Cool Native macOS UI</h2>
         <p>
-          5-tier audio input auto-start, independent Monitor Output device selector, low-power integrated GPU Metal
-          rendering, click-to-lock waterfall reticle, multi-line ProSign chat bubbles, and smart RST stepping.
+          Isolated 15 Hz telemetry, pre-resolved token chips, low-power integrated GPU Metal waterfall, single-click
+          callsign capture, interactive Band/Mode squares, Contest Mode, and native logbook printing.
         </p>
       </article>
       <article class="card">
@@ -377,7 +479,7 @@
   </main>
 
   <footer>
-    <span>Copyright &copy; 2026 John S. Durham (KD8UFZ). Licensed under GPL-3.0-or-later.</span>
+    <span>Copyright &copy; 2026 John Durham (KD8UFZ). Licensed under GPL-3.0-or-later.</span>
     <span><a href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Alpha Testing Guide</a> &middot; <a href="./api/index.html">Doxygen API Docs</a> &middot; <a href="https://kilodelta8.github.io/OrdnanceOS/">OrdnanceOS</a></span>
   </footer>
 </body>

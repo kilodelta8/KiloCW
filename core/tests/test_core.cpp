@@ -20,6 +20,7 @@
 
 #include "kilocw/adif/adif_logger.hpp"
 #include "kilocw/dsp/fft.hpp"
+#include "kilocw/dsp/morse_table.hpp"
 #include "kilocw/dsp/rx_pipeline.hpp"
 #include "kilocw/dsp/test_signal.hpp"
 #include "kilocw/engine.hpp"
@@ -745,6 +746,188 @@ void test_keyer_hub_paddle_echo_and_config() {
     kilocw_destroy(h);
 }
 
+/// @brief Helper synthesizing envelope frames directly into CwDecoder with configurable Farnsworth & jitter timing.
+std::string run_synthetic_envelope_cw(const std::string& text,
+                                      float char_wpm,
+                                      float char_space_mult,
+                                      float word_space_mult,
+                                      float jitter_pct) {
+    kilocw::dsp::CwDecoder dec(4.0f);
+    std::string out;
+    dec.set_text_callback([&](const std::string& s) { out += s; });
+
+    const float dit_ms = 1200.0f / char_wpm;
+    auto push_ms = [&](float ms, float amp) {
+        const int frames = std::max(1, static_cast<int>(std::lround(ms / 4.0f)));
+        for (int f = 0; f < frames; ++f) {
+            dec.process_envelope(amp, amp);
+        }
+    };
+
+    // Prime noise floor with 400 ms quiet floor before keying starts.
+    push_ms(400.0f, 0.002f);
+
+    uint32_t rng = 0x12345678u;
+    auto jitter = [&](float base_ms) -> float {
+        if (jitter_pct <= 0.0f) return base_ms;
+        rng = rng * 1664525u + 1013904223u;
+        const float u = static_cast<float>((rng >> 8) & 0xFFFFu) / 65535.0f;  // [0, 1]
+        const float factor = 1.0f + (u * 2.0f - 1.0f) * jitter_pct;
+        return base_ms * factor;
+    };
+
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        if (ch == ' ') {
+            push_ms(jitter(word_space_mult * dit_ms), 0.002f);
+            continue;
+        }
+        const std::string_view pat = kilocw::dsp::MorseTable::encode(ch);
+        if (pat.empty()) {
+            continue;
+        }
+        for (size_t e = 0; e < pat.size(); ++e) {
+            const float mark_ms = (pat[e] == '-') ? (3.0f * dit_ms) : dit_ms;
+            push_ms(jitter(mark_ms), 0.45f);
+            if (e + 1 < pat.size()) {
+                push_ms(jitter(dit_ms), 0.002f);
+            }
+        }
+        const bool next_is_space = (i + 1 < text.size() && text[i + 1] == ' ');
+        if (!next_is_space && i + 1 < text.size()) {
+            push_ms(jitter(char_space_mult * dit_ms), 0.002f);
+        }
+    }
+    push_ms(word_space_mult * dit_ms * 1.5f, 0.002f);
+    dec.flush();
+    return out;
+}
+
+/// @brief Validates v1.1.1-Alpha CW word cohesion (machine, Farnsworth 20/12, jittery straight key),
+///        nearest-signal SNAP peak detection, callsign validation, kHz band detection, ADIF NAME/QTH, and Clear semantics.
+void test_v111_cohesion_snap_callsign_and_clear() {
+    // 1. Machine-sent CW word cohesion at 15, 20, and 30 WPM (no single-letter fragmentation or double spaces).
+    for (float wpm : {15.0f, 20.0f, 30.0f}) {
+        const std::string decoded = run_synthetic_envelope_cw(
+            "CQ DE W1AW CQ DE W1AW K", wpm, 3.0f, 7.0f, 0.0f);
+        CHECK(decoded.find("CQ DE W1AW") != std::string::npos,
+              "Machine CW at " + std::to_string(static_cast<int>(wpm)) + " WPM must keep intact words");
+        CHECK(decoded.find("  ") == std::string::npos,
+              "CW decoder must never emit duplicate consecutive spaces");
+    }
+
+    // 2. Farnsworth spacing (20 WPM character speed, 12 WPM effective: ~6.5x dit char gap, ~15.2x dit word gap).
+    {
+        const std::string decoded = run_synthetic_envelope_cw(
+            "CQ DE KD8UFZ CQ DE KD8UFZ K", 20.0f, 6.5f, 15.2f, 0.0f);
+        if (decoded.find("DE KD8UFZ K") == std::string::npos) {
+            std::cerr << "  [DEBUG Farnsworth 20/12] decoded=\"" << decoded << "\"\n";
+        }
+        CHECK(decoded.find("DE KD8UFZ K") != std::string::npos,
+              "Farnsworth 20/12 WPM must adapt character spacing and avoid single-letter fragmentation");
+    }
+
+    // 3. Jittery straight-key timing (+/-25% gap variance at 18 WPM).
+    {
+        const std::string decoded = run_synthetic_envelope_cw(
+            "CQ DE W1AW CQ DE W1AW K", 18.0f, 3.2f, 7.5f, 0.25f);
+        if (decoded.find("DE W1AW") == std::string::npos) {
+            std::cerr << "  [DEBUG Straight-Key Jitter] decoded=\"" << decoded << "\"\n";
+        }
+        CHECK(decoded.find("DE W1AW") != std::string::npos,
+              "Jittery straight-key timing must keep words intact without single-letter splitting");
+    }
+
+    // 4. Nearest-signal SNAP peak finder: two carriers on waterfall (weaker 640 Hz vs stronger 980 Hz).
+    //    Cursor at 600 Hz must SNAP dead-on to 640 Hz (nearest), NOT jump to stronger 980 Hz!
+    {
+        constexpr int sr = 48000;
+        kilocw::KiloCWEngine eng(sr);
+        eng.set_lock_frequency(600.0f);
+        eng.set_filter_bandwidth_hz(250.0f);
+        CHECK(std::abs(eng.filter_bandwidth_hz() - 250.0f) < 0.1f, "Filter bandwidth setter/getter must match");
+
+        std::vector<float> mix(24000);  // 0.5 s of dual-tone audio
+        constexpr double two_pi = 6.283185307179586476925286766559;
+        for (size_t i = 0; i < mix.size(); ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(sr);
+            // Weaker closer station at 640 Hz (0.18) + stronger distant station at 980 Hz (0.55) + mild noise
+            const float s_near = 0.18f * static_cast<float>(std::sin(two_pi * 640.0 * t));
+            const float s_far = 0.55f * static_cast<float>(std::sin(two_pi * 980.0 * t));
+            const float noise = 0.005f * static_cast<float>(std::sin(two_pi * 317.0 * t * 13.0));
+            mix[i] = s_near + s_far + noise;
+        }
+        eng.process_rx_audio(mix.data(), mix.size());
+
+        float snapped_hz = 0.0f;
+        const bool ok = eng.snap_to_nearest_signal(snapped_hz);
+        CHECK(ok, "SNAP must detect a signal peak on the waterfall");
+        CHECK(std::abs(snapped_hz - 640.0f) <= 6.0f,
+              "SNAP from 600 Hz must land dead-on nearest 640 Hz signal rather than jumping to stronger 980 Hz");
+        CHECK(std::abs(eng.lock_frequency() - snapped_hz) < 0.1f,
+              "Engine lock frequency must update to snapped peak frequency");
+    }
+
+    // 5. ITU callsign detector (C++ and C ABI).
+    CHECK(kilocw_is_valid_callsign("KD8UFZ"), "KD8UFZ is a valid callsign");
+    CHECK(kilocw_is_valid_callsign("W1AW"), "W1AW is a valid callsign");
+    CHECK(kilocw_is_valid_callsign("K7RAT/P"), "K7RAT/P is a valid portable callsign");
+    CHECK(kilocw_is_valid_callsign("VE3/W1AW"), "VE3/W1AW is a valid portable prefix callsign");
+    CHECK(kilocw_is_valid_callsign("G4ABC/QRP"), "G4ABC/QRP is a valid QRP callsign");
+    CHECK(kilocw_is_valid_callsign("JA1XYZ/M"), "JA1XYZ/M is a valid mobile callsign");
+    CHECK(kilocw_is_valid_callsign("2E0ABC"), "2E0ABC is a valid UK callsign");
+    CHECK(kilocw_is_valid_callsign("3DA0AQ"), "3DA0AQ is a valid 3-char prefix callsign");
+    CHECK(!kilocw_is_valid_callsign("CQ"), "CQ is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("DE"), "DE is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("RST"), "RST is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("5NN"), "5NN is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("599"), "599 is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("73"), "73 is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("88"), "88 is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("EM79"), "EM79 grid square is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("40M"), "40M band label is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("AR"), "AR prosign is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("SK"), "SK prosign is not a callsign");
+    CHECK(!kilocw_is_valid_callsign("BK"), "BK prosign is not a callsign");
+
+    // 6. kHz + MHz frequency band auto-detection & ADIF <NAME> / <QTH>.
+    using kilocw::adif::AdifLogger;
+    CHECK(AdifLogger::derive_band_from_freq_str("7040") == "40m", "7040 kHz -> 40m");
+    CHECK(AdifLogger::derive_band_from_freq_str("14030") == "20m", "14030 kHz -> 20m");
+    CHECK(AdifLogger::derive_band_from_freq_str("5332") == "60m", "5332 kHz -> 60m");
+    CHECK(AdifLogger::derive_band_from_freq_str("144050") == "2m", "144050 kHz -> 2m");
+    CHECK(AdifLogger::derive_band_from_freq_str("432050") == "70cm", "432050 kHz -> 70cm");
+    CHECK(AdifLogger::derive_band_from_freq_str("9.999").empty(), "9.999 MHz is OOB");
+
+    kilocw::QsoRecord rec{};
+    rec.callsign = "W1AW";
+    rec.freq_mhz = "7.030";
+    rec.band = "40m";
+    rec.mode = "CW";
+    rec.name = "Hiram";
+    rec.qth = "Newington CT";
+    rec.comment = "Strong sigs";
+    const std::string adif_line = AdifLogger::format_record(rec);
+    CHECK(adif_line.find("<NAME:5>Hiram") != std::string::npos, "ADIF must emit <NAME>");
+    CHECK(adif_line.find("<QTH:12>Newington CT") != std::string::npos, "ADIF must emit <QTH>");
+    const auto parsed = AdifLogger::parse_adif_content(adif_line);
+    CHECK(parsed.size() == 1 && parsed[0].name == "Hiram" && parsed[0].qth == "Newington CT",
+          "ADIF parser must round-trip <NAME> and <QTH>");
+
+    // 7. Viewport-only Clear (Left-click) vs Full Delete (Right-click).
+    kilocw::KiloCWEngine eng(48000);
+    eng.inject_paddle_echo_text("CQ DE KD8UFZ");
+    CHECK(eng.visible_chat_snapshot().size() == 1 && eng.chat_snapshot().size() == 1,
+          "Initial chat should have 1 visible and 1 stored message");
+    eng.clear_visible_chat();
+    CHECK(eng.visible_chat_snapshot().empty(), "Viewport-only clear must clear visible display");
+    CHECK(eng.chat_snapshot().size() == 1, "Viewport-only clear must preserve underlying session history");
+    CHECK(!eng.active_qso_chat_notes().empty(), "Viewport-only clear must preserve ADIF <NOTES> history");
+    eng.clear_chat();
+    CHECK(eng.visible_chat_snapshot().empty() && eng.chat_snapshot().empty(),
+          "Full clear must permanently wipe both visible and session chat buffers");
+}
+
 }  // namespace
 
 /// @brief Entry point executing all KiloCW core unit and integration tests and returning 0 on full pass.
@@ -771,6 +954,7 @@ int main() {
         test_error_reporter_urls();
         test_v017_turn_bubbles_and_station_profile();
         test_keyer_hub_paddle_echo_and_config();
+        test_v111_cohesion_snap_callsign_and_clear();
     } catch (const std::exception& e) {
         std::cerr << "[FAIL] Uncaught exception: " << e.what() << "\n";
         return 1;

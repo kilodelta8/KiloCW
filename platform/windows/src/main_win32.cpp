@@ -248,7 +248,7 @@ public:
         hwnd_ = ::CreateWindowExW(
             0,
             wc.lpszClassName,
-            L"KiloCW v1.0.0-Alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger",
+            L"KiloCW v1.1.1-Alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger",
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760,
             nullptr, create_menu_bar(), hInst, this);
@@ -873,7 +873,7 @@ private:
                                      FIXED_PITCH | FF_MODERN, L"Consolas");
             HGDIOBJ old_f = ::SelectObject(pd.hDC, pf);
             int y = 120;
-            const std::wstring title = L"KiloCW v1.0.0-Alpha — Session RX/TX Transcript";
+            const std::wstring title = L"KiloCW v1.1.1-Alpha — Session RX/TX Transcript";
             ::TextOutW(pd.hDC, 120, y, title.c_str(), static_cast<int>(title.size()));
             y += 90;
             for (const auto& m : engine_.chat_snapshot()) {
@@ -1017,7 +1017,7 @@ private:
         render_target_->DrawRectangle(chat_dst, br_dim, 1.0f);
 
         if (dwrite_mono_) {
-            const auto msgs = engine_.chat_snapshot();
+            const auto msgs = engine_.visible_chat_snapshot();
             float cy = chat_dst.top + 8.0f;
             const size_t max_lines = static_cast<size_t>(std::max<int>(1, static_cast<int>((chat_dst.bottom - chat_dst.top - 16.0f) / 22.0f)));
             const size_t start = msgs.size() > max_lines ? (msgs.size() - max_lines) : 0;
@@ -1253,13 +1253,13 @@ private:
                     static constexpr float kPresets[] = { 200, 300, 400, 500, 600, 650, 700, 750 };
                     const int sel = static_cast<int>(::SendMessageW(combo_pitch_, CB_GETCURSEL, 0, 0));
                     if (sel >= 0 && sel < 8) {
-                        set_lock_frequency(kPresets[sel]);
+                        engine_.set_filter_bandwidth_hz(kPresets[sel]);
                     }
                 } else if (id == kIdBtnSnapPitch) {
-                    static constexpr float kPresets[] = { 200, 300, 400, 500, 600, 650, 700, 750 };
-                    const int sel = static_cast<int>(::SendMessageW(combo_pitch_, CB_GETCURSEL, 0, 0));
-                    if (sel >= 0 && sel < 8) {
-                        set_lock_frequency(kPresets[sel]);
+                    float snapped_hz = lock_hz_;
+                    if (engine_.snap_to_nearest_signal(snapped_hz)) {
+                        lock_hz_ = snapped_hz;
+                        engine_.set_sidetone_frequency(snapped_hz);
                     }
                 } else if (id == kIdBtnTestSignal) {
                     const bool next = !engine_.is_test_signal_enabled();
@@ -1315,7 +1315,7 @@ private:
                 } else if (id == kIdBtnTxAbort) {
                     engine_.tx_abort();
                 } else if (id == kIdBtnClearChat) {
-                    engine_.clear_chat();
+                    engine_.clear_visible_chat();
                 } else if (id == kIdBtnPrintPdf || id == kIdMenuPrintPdf) {
                     print_or_export_chat_pdf();
                 } else if (id == kIdBtnLogQso) {

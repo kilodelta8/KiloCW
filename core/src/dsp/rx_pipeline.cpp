@@ -53,6 +53,83 @@ void RxPipeline::set_lock_frequency(float freq_hz) {
     decoder_.reset();
 }
 
+/// @brief Updates the cascaded bandpass filter bandwidth (`50..750 Hz`) without resetting adaptive decoder state.
+/// @param bw_hz Desired passband width in Hz.
+void RxPipeline::set_filter_bandwidth_hz(float bw_hz) {
+    const float clamped = std::clamp(bw_hz, 50.0f, 750.0f);
+    if (std::abs(clamped - filter_bandwidth_hz_) < 0.5f) {
+        return;
+    }
+    filter_bandwidth_hz_ = clamped;
+    reconfigure_filters();
+}
+
+/// @brief Finds the nearest identifiable CW signal peak above the smoothed waterfall noise floor relative to @p ref_hz.
+bool RxPipeline::find_nearest_signal_peak_hz(float ref_hz, float& out_peak_hz) const {
+    if (!wf_smooth_valid_) {
+        return false;
+    }
+
+    // Estimate band noise floor using the 25th percentile across the 200..1200 Hz waterfall span.
+    std::array<float, kWaterfallBins> sorted = wf_smooth_db_;
+    std::sort(sorted.begin(), sorted.end());
+    const float noise_floor_db = sorted[kWaterfallBins / 4];
+    const float prominence_db = std::max(7.5f, decoder_.squelch_db() * 0.55f);
+    const float threshold_db = std::max(noise_floor_db + prominence_db, -86.0f);
+
+    const float bin_span_hz = (kWaterfallMaxHz - kWaterfallMinHz) / static_cast<float>(kWaterfallBins - 1);
+    bool found = false;
+    float best_hz = ref_hz;
+    float best_dist = 1e9f;
+
+    // Require local dominance over +/-3 bins (~12 Hz) so window sidelobes of one carrier do not form false peaks.
+    constexpr int kNeighborhood = 3;
+    for (size_t i = 1; i + 1 < kWaterfallBins; ++i) {
+        const float v = wf_smooth_db_[i];
+        if (v < threshold_db) {
+            continue;
+        }
+        bool is_local_max = true;
+        const size_t lo = (i > static_cast<size_t>(kNeighborhood)) ? (i - kNeighborhood) : 0;
+        const size_t hi = std::min(kWaterfallBins - 1, i + kNeighborhood);
+        for (size_t j = lo; j <= hi; ++j) {
+            if (j == i) continue;
+            if (wf_smooth_db_[j] > v || (wf_smooth_db_[j] == v && j < i)) {
+                is_local_max = false;
+                break;
+            }
+        }
+        if (!is_local_max) {
+            continue;
+        }
+
+        // 3-point parabolic sub-bin interpolation for dead-on cursor centering.
+        const float v_prev = wf_smooth_db_[i - 1];
+        const float v_next = wf_smooth_db_[i + 1];
+        const float denom = v_prev - 2.0f * v + v_next;
+        float delta = 0.0f;
+        if (denom < -1e-6f) {
+            delta = std::clamp(0.5f * (v_prev - v_next) / denom, -0.5f, 0.5f);
+        }
+        const float peak_hz = std::clamp(
+            kWaterfallMinHz + (static_cast<float>(i) + delta) * bin_span_hz,
+            kWaterfallMinHz,
+            kWaterfallMaxHz);
+
+        const float dist = std::abs(peak_hz - ref_hz);
+        if (!found || dist < best_dist) {
+            found = true;
+            best_dist = dist;
+            best_hz = peak_hz;
+        }
+    }
+
+    if (found) {
+        out_peak_hz = best_hz;
+    }
+    return found;
+}
+
 /// @brief Forwards the user squelch SNR threshold to the adaptive CW decoder.
 /// @param snr_db Minimum SNR in dB required to un-squelch decoding.
 void RxPipeline::set_squelch_db(float snr_db) {
@@ -77,9 +154,10 @@ void RxPipeline::reconfigure_filters() {
     decim_lp1_.configure_lowpass(sr, lpf_cutoff, 0.5411961f);
     decim_lp2_.configure_lowpass(sr, lpf_cutoff, 1.3065630f);
 
-    // Narrow 3-stage cascaded bandpass around lock_freq_hz_ (200-1200 Hz support;
-    // Q >= 2.2 keeps ~90 Hz bandwidth even down at 200 Hz while rejecting adjacent signals with 6th-order rolloff).
-    const float q = std::clamp(lock_freq_hz_ / 110.0f, 2.2f, 12.0f);
+    // Narrow 3-stage cascaded bandpass around lock_freq_hz_ synced to filter_bandwidth_hz_ (50-750 Hz).
+    // Scaling by 0.60 accounts for the bandwidth narrowing of 3 cascaded identical 2nd-order sections.
+    const float eff_bw = std::clamp(filter_bandwidth_hz_, 50.0f, 750.0f);
+    const float q = std::clamp(lock_freq_hz_ / (eff_bw * 0.60f), 1.1f, 12.0f);
     bp1_.configure_bandpass(sr, lock_freq_hz_, q);
     bp2_.configure_bandpass(sr, lock_freq_hz_, q);
     bp3_.configure_bandpass(sr, lock_freq_hz_, q);
@@ -100,6 +178,8 @@ void RxPipeline::reset() {
     std::fill(fft_ring_.begin(), fft_ring_.end(), 0.0f);
     fft_write_pos_ = 0;
     fft_hop_counter_ = 0;
+    wf_smooth_db_.fill(-120.0f);
+    wf_smooth_valid_ = false;
 
     bp1_.reset();
     bp2_.reset();
@@ -216,6 +296,17 @@ void RxPipeline::emit_waterfall_row() {
         const size_t b1 = std::min(b0 + 1, max_fft_bin);
         const float t = fbin - static_cast<float>(b0);
         wf_row_[i] = fft_mag_db_[b0] * (1.0f - t) + fft_mag_db_[b1] * t;
+    }
+
+    // Fast-attack / slow-decay spectral envelope keeps keyed CW carriers visible to SNAP between dits/spaces.
+    if (!wf_smooth_valid_) {
+        wf_smooth_db_ = wf_row_;
+        wf_smooth_valid_ = true;
+    } else {
+        for (size_t i = 0; i < kWaterfallBins; ++i) {
+            const float alpha = (wf_row_[i] > wf_smooth_db_[i]) ? 0.55f : 0.08f;
+            wf_smooth_db_[i] = alpha * wf_row_[i] + (1.0f - alpha) * wf_smooth_db_[i];
+        }
     }
 
     if (wf_cb_) {

@@ -39,7 +39,7 @@ struct SettingsView: View {
                 Text("KiloCW SETTINGS")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.14))
-                Text("v1.0.0-Alpha")
+                Text("v1.1.1-Alpha")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(Color(white: 0.5))
                 Spacer()
@@ -109,6 +109,18 @@ struct SettingsView: View {
                             }
                         }
                         .onChange(of: vm.waterfallColorMap) { _ in vm.saveSettings() }
+                    }
+
+                    Section("Transcript Auto-Clear Policy (RAM-Only Session)") {
+                        Toggle("Auto-clear visible chat when a QSO/QSL is logged", isOn: $vm.autoClearChatOnQsoLogged)
+                            .onChange(of: vm.autoClearChatOnQsoLogged) { _ in vm.saveSettings() }
+
+                        Toggle("Auto-clear visible chat when locking onto a new signal", isOn: $vm.autoClearChatOnSignalLock)
+                            .onChange(of: vm.autoClearChatOnSignalLock) { _ in vm.saveSettings() }
+
+                        Text("When both options are off, chat clears manually only. Left-clicking Clear hides only the visible display; right-clicking Clear permanently deletes all session chat messages. Chat is never saved on app exit.")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
                     }
 
                     Section("Active Input Classification") {

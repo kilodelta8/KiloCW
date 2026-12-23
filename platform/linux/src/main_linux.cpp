@@ -1,8 +1,8 @@
 //---------------------------------------------
 // @file: platform/linux/src/main_linux.cpp
-// @author: John S. Durham
-// @date: 2026-12-17
-// @description: Native Linux GTK4 + Cairo 3-pane desktop GUI (with Monitor Output dropdown and clean monitor teardown) and secret Shift/Alt (--cli) terminal host for KiloCW v1.0.0-Alpha.
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-23
+// @description: Native Linux GTK4 + Cairo 3-pane desktop GUI (with Monitor Output dropdown and clean monitor teardown) and secret Shift/Alt (--cli) terminal host for KiloCW v1.1.1-Alpha.
 // @andMore: Normal launcher click opens GTK4 GUI; Shift/Alt click or --cli opens terminal CLI mode.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
@@ -537,7 +537,7 @@ struct GtkAppState {
     }
 
     void rebuild_chat_bubbles() {
-        const auto msgs = engine.chat_snapshot();
+        const auto msgs = engine.visible_chat_snapshot();
         size_t h = msgs.size();
         if (!msgs.empty()) {
             h ^= (msgs.back().id * 1315423911ULL) ^ (msgs.back().text.size() * 2654435761ULL);
@@ -627,9 +627,20 @@ void on_draw_waterfall(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer user
     cairo_restore(cr);
     cairo_surface_destroy(surf);
 
-    // Lock frequency reticle.
+    // Passband bracket synced to filter_bandwidth_hz + lock frequency reticle.
     const double span = kilocw::kWaterfallMaxHz - kilocw::kWaterfallMinHz;
     const double lx = ((st->lock_hz - kilocw::kWaterfallMinHz) / span) * w;
+    const double bw_half_px = (st->engine.filter_bandwidth_hz() * 0.5 / span) * w;
+    cairo_set_source_rgba(cr, 0.16, 0.85, 0.94, 0.14);
+    cairo_rectangle(cr, lx - bw_half_px, 0, bw_half_px * 2.0, h);
+    cairo_fill(cr);
+    cairo_set_source_rgba(cr, 0.20, 0.82, 0.92, 0.55);
+    cairo_set_line_width(cr, 1.0);
+    cairo_move_to(cr, lx - bw_half_px, 0);
+    cairo_line_to(cr, lx - bw_half_px, h);
+    cairo_move_to(cr, lx + bw_half_px, 0);
+    cairo_line_to(cr, lx + bw_half_px, h);
+    cairo_stroke(cr);
     cairo_set_source_rgba(cr, 1.0, 0.72, 0.14, 0.92);
     cairo_set_line_width(cr, 2.0);
     cairo_move_to(cr, lx, 0);
@@ -993,7 +1004,7 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
         st->window = gtk_application_window_new(gapp);
-        gtk_window_set_title(GTK_WINDOW(st->window), "KiloCW v1.0.0-Alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger");
+        gtk_window_set_title(GTK_WINDOW(st->window), "KiloCW v1.1.1-Alpha — Native CW Decoder, Keyer & ADIF 3.1.4 Logger");
         gtk_window_set_default_size(GTK_WINDOW(st->window), 1280, 740);
 
         GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1040,7 +1051,8 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
 
         static const char* kPitchLabels[] = {"200 Hz", "300 Hz", "400 Hz", "500 Hz", "600 Hz", "650 Hz", "700 Hz", "750 Hz", nullptr};
         st->combo_pitch = gtk_drop_down_new_from_strings(kPitchLabels);
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(st->combo_pitch), 6);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(st->combo_pitch), 0);
+        gtk_widget_set_tooltip_text(st->combo_pitch, "CW filter & waterfall passband cursor width (200-750 Hz)");
         gtk_box_append(GTK_BOX(top), st->combo_pitch);
 
         // Keep SNAP fixed at 48x28 so toolbar height changes do not stretch it.
@@ -1211,15 +1223,29 @@ int run_gtk4_gui(const LaunchOptions& opt, int argc, char** argv) {
         gtk_box_append(GTK_BOX(st->qsl_pane), qso_scroll);
         st->refresh_qso_list();
 
-        st->lbl_status = gtk_label_new("KiloCW v1.0.0-Alpha Ready — Ctrl+I: Focus TX | Ctrl+L: QSL | Hold Shift on launcher for CLI");
+        st->lbl_status = gtk_label_new("KiloCW v1.1.1-Alpha Ready — Ctrl+I: Focus TX | Ctrl+L: QSL | Hold Shift on launcher for CLI");
         gtk_label_set_xalign(GTK_LABEL(st->lbl_status), 0.0f);
         gtk_box_append(GTK_BOX(root), st->lbl_status);
 
-        auto on_snap_clicked = +[](GtkButton*, gpointer data) {
+        auto on_bw_selected = +[](GObject* obj, GParamSpec*, gpointer data) {
             auto* s = static_cast<GtkAppState*>(data);
             static constexpr float kPresets[] = {200, 300, 400, 500, 600, 650, 700, 750};
-            const guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(s->combo_pitch));
-            if (sel < 8) s->set_lock_hz(kPresets[sel]);
+            const guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+            if (sel < 8) {
+                s->engine.set_filter_bandwidth_hz(kPresets[sel]);
+                if (s->wf_area) gtk_widget_queue_draw(s->wf_area);
+            }
+        };
+        g_signal_connect(st->combo_pitch, "notify::selected", G_CALLBACK(on_bw_selected), st);
+
+        auto on_snap_clicked = +[](GtkButton*, gpointer data) {
+            auto* s = static_cast<GtkAppState*>(data);
+            float snapped_hz = s->lock_hz;
+            if (s->engine.snap_to_nearest_signal(snapped_hz)) {
+                s->lock_hz = snapped_hz;
+                s->engine.set_sidetone_frequency(snapped_hz);
+                if (s->wf_area) gtk_widget_queue_draw(s->wf_area);
+            }
         };
         g_signal_connect(st->btn_snap, "clicked", G_CALLBACK(on_snap_clicked), st);
 

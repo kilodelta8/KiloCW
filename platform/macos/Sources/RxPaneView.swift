@@ -1,51 +1,90 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/RxPaneView.swift
 // @author: John Durham (KD8UFZ)
-// @date: 2026-12-06
-// @description: RAM-only two-color RX/TX QSO chat stream with token capture chips, wrapping flow layout, PDF export, and docked TX bar.
+// @date: 2026-12-23
+// @description: High-efficiency RAM-only two-color RX/TX QSO chat stream with Equatable pre-resolved token chips, single-click callsign capture, Left/Right Clear semantics, PDF export, and docked TX bar.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import AppKit
 import SwiftUI
 
+/// @brief Isolated 15 Hz telemetry header badges observed ONLY by this leaf view so chat bubbles never re-evaluate on telemetry ticks.
+private struct RxTelemetryBadgesView: View {
+    @ObservedObject var telemetry: TelemetryViewModel
+    let squelchDb: Float
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(telemetry.isTxKeyDown ? Color.red : (telemetry.isRxKeyDown ? Color.green : (telemetry.isSignalLocked ? Color.cyan : Color(white: 0.3))))
+                    .frame(width: 8, height: 8)
+                Text("QSO CHAT STREAM")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+            }
+
+            Text("\(Int(telemetry.estimatedWpm.rounded())) WPM")
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .foregroundColor(.black)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(telemetry.isSignalLocked ? Color(red: 0.22, green: 0.85, blue: 0.45) : Color(red: 1.0, green: 0.72, blue: 0.14))
+                .cornerRadius(4)
+
+            Text(String(format: "SNR %+.0f dB", telemetry.snrDb))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(telemetry.snrDb >= squelchDb ? Color.cyan : Color(white: 0.5))
+        }
+    }
+}
+
+/// @brief Identity-equatable action dispatcher passed to `ChatBubbleRowView` and `RxTokenChip`
+///        so SwiftUI `.equatable()` skips diffing finalized bubbles without observing `EngineViewModel`.
+private final class RxTokenActionHandler: Equatable {
+    let onCallsign: @MainActor (String) -> Void
+    let onRst: @MainActor (String) -> Void
+    let onNotes: @MainActor (String) -> Void
+
+    init(
+        onCallsign: @escaping @MainActor (String) -> Void,
+        onRst: @escaping @MainActor (String) -> Void,
+        onNotes: @escaping @MainActor (String) -> Void
+    ) {
+        self.onCallsign = onCallsign
+        self.onRst = onRst
+        self.onNotes = onNotes
+    }
+
+    static func == (lhs: RxTokenActionHandler, rhs: RxTokenActionHandler) -> Bool {
+        lhs === rhs
+    }
+}
+
 /// @brief Ephemeral two-color RX/TX QSO transcript pane.
 ///        - RX turns render in cyan/green (`[HH:MMZ RX]`); TX turns render in amber (`[HH:MMZ TX]`).
-///        - Double-click / right-click on RX tokens populates callsign, RST, or notes in `QsoLoggerView`.
-///        - Export PDF writes the session transcript via `PdfTranscriptExporter`.
-///        - Held in RAM only (cleared on exit; committed QSOs embed active lines into ADIF `<NOTES>`).
+///        - Single-click recognized callsigns to populate Callsign; double-click/right-click any token for Callsign/RST/Notes.
+///        - Left-click Clear clears visible display only; Right-click Clear offers "Delete All Chat Messages".
+///        - Held strictly in RAM (never saved to disk on exit).
 struct RxPaneView: View {
     // MARK: - Observed State
 
-    /// @brief Shared ViewModel providing WPM/SNR telemetry, chat messages, squelch, and TX state.
     @ObservedObject var vm: EngineViewModel
+    @State private var actionHandler: RxTokenActionHandler? = nil
 
     // MARK: - View Body
 
-    /// @brief Telemetry header, scrollable chat transcript, docked `InlineBottomTxBar`, and footer.
     var body: some View {
+        let handler = actionHandler ?? RxTokenActionHandler(
+            onCallsign: { [weak vm] tok in vm?.captureTokenAsCallsign(tok) },
+            onRst: { [weak vm] tok in vm?.captureTokenAsRstRcvd(tok) },
+            onNotes: { [weak vm] tok in vm?.appendTokenToNotes(tok) }
+        )
+
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(vm.isTxKeyDown ? Color.red : (vm.isRxKeyDown ? Color.green : (vm.isSignalLocked ? Color.cyan : Color(white: 0.3))))
-                        .frame(width: 8, height: 8)
-                    Text("QSO CHAT STREAM")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-                }
-
-                Text("\(Int(vm.estimatedWpm.rounded())) WPM")
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(vm.isSignalLocked ? Color(red: 0.22, green: 0.85, blue: 0.45) : Color(red: 1.0, green: 0.72, blue: 0.14))
-                    .cornerRadius(4)
-
-                Text(String(format: "SNR %+.0f dB", vm.snrDb))
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundColor(vm.snrDb >= vm.squelchDb ? Color.cyan : Color(white: 0.5))
+                RxTelemetryBadgesView(telemetry: vm.telemetry, squelchDb: vm.squelchDb)
 
                 if !vm.chatExportToast.isEmpty {
                     Text(vm.chatExportToast)
@@ -108,16 +147,24 @@ struct RxPaneView: View {
                 .buttonStyle(.plain)
                 .help("Export current session's color-coded RX/TX chat transcript to PDF")
 
-                Button(action: { vm.clearChat() }) {
+                Button(action: { vm.clearVisibleChat() }) {
                     Text("Clear")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundColor(Color(white: 0.75))
+                        .foregroundColor(Color(white: 0.78))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Color.white.opacity(0.08))
                         .cornerRadius(4)
                 }
                 .buttonStyle(.plain)
+                .help("Left-click: Clear visible chat display (keeps session history)  •  Right-click: Delete All Chat Messages")
+                .contextMenu {
+                    Button(role: .destructive) {
+                        vm.deleteAllChatMessages()
+                    } label: {
+                        Label("Delete All Chat Messages", systemImage: "trash")
+                    }
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -132,7 +179,7 @@ struct RxPaneView: View {
                             Text("Waiting for CW signal at \(Int(vm.lockFreqHz.rounded())) Hz…")
                                 .font(.system(size: 14, weight: .medium, design: .monospaced))
                                 .foregroundColor(Color(white: 0.45))
-                            Text("Click any trace on the waterfall (200–1,200 Hz), toggle Test Signal, or press ⌘I to compose TX.")
+                            Text("Click any trace on the waterfall (200–1,200 Hz), click SNAP for nearest signal, or toggle Test Signal.")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundColor(Color(white: 0.35))
                         }
@@ -141,7 +188,8 @@ struct RxPaneView: View {
                     } else {
                         LazyVStack(alignment: .leading, spacing: 7) {
                             ForEach(vm.chatMessages) { msg in
-                                ChatBubbleRowView(msg: msg, vm: vm)
+                                ChatBubbleRowView(msg: msg, actions: handler)
+                                    .equatable()
                                     .id(msg.id)
                             }
                             Color.clear
@@ -153,9 +201,7 @@ struct RxPaneView: View {
                 }
                 .onChange(of: vm.chatMessages) { _ in
                     if vm.autoScrollChat {
-                        withAnimation(.easeOut(duration: 0.08)) {
-                            proxy.scrollTo("CHAT_BOTTOM", anchor: .bottom)
-                        }
+                        proxy.scrollTo("CHAT_BOTTOM", anchor: .bottom)
                     }
                 }
             }
@@ -164,7 +210,7 @@ struct RxPaneView: View {
             InlineBottomTxBar(vm: vm)
 
             HStack(spacing: 8) {
-                Text("Double-click token → Callsign  •  Right-click → Callsign / RST / Notes")
+                Text("Click callsign → Log  •  Right-click token → Callsign / RST / Notes  •  Right-click Clear → Delete All")
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundColor(Color(white: 0.42))
                 Spacer()
@@ -187,44 +233,39 @@ struct RxPaneView: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .animation(.easeOut(duration: 0.15), value: vm.isTxPaneOpen)
+        .onAppear {
+            if actionHandler == nil {
+                actionHandler = RxTokenActionHandler(
+                    onCallsign: { [weak vm] tok in vm?.captureTokenAsCallsign(tok) },
+                    onRst: { [weak vm] tok in vm?.captureTokenAsRstRcvd(tok) },
+                    onNotes: { [weak vm] tok in vm?.appendTokenToNotes(tok) }
+                )
+            }
+        }
     }
 }
 
-/// @brief Styled chronological message card rendering either a selectable TX turn (amber) or tokenized RX turn (emerald/cyan).
-private struct ChatBubbleRowView: View {
-    // MARK: - Message Inputs
-
-    /// @brief Chat turn payload (direction, timestamp, text).
+/// @brief Equatable chronological message card rendering either a selectable TX turn (amber) or pre-resolved RX token chips (emerald/cyan).
+private struct ChatBubbleRowView: View, Equatable {
     let msg: ChatMessageModel
-    /// @brief Shared ViewModel passed down to `RxTokenChip` for click-to-log capture.
-    @ObservedObject var vm: EngineViewModel
+    let actions: RxTokenActionHandler
 
-    // MARK: - Direction-Based Color Palette
+    static func == (lhs: ChatBubbleRowView, rhs: ChatBubbleRowView) -> Bool {
+        lhs.msg == rhs.msg && lhs.actions == rhs.actions
+    }
 
-    /// @brief Badge pill background color: warm amber for TX, phosphor emerald/cyan for RX.
     private var badgeColor: Color {
         msg.isTx ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(red: 0.18, green: 0.88, blue: 0.72)
     }
 
-    /// @brief Tinted card fill matching turn direction.
     private var bubbleBg: Color {
         msg.isTx ? Color(red: 0.16, green: 0.115, blue: 0.045) : Color(red: 0.045, green: 0.12, blue: 0.125)
     }
 
-    /// @brief Subtle 1 pt card stroke matching turn direction.
     private var bubbleBorder: Color {
         msg.isTx ? Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.35) : Color(red: 0.18, green: 0.88, blue: 0.72).opacity(0.28)
     }
 
-    /// @brief Whitespace-delimited CW word tokens extracted from RX turns for individual click/context-menu interaction.
-    private var tokens: [String] {
-        msg.text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-    }
-
-    // MARK: - View Body
-
-    /// @brief Direction prefix pill paired with selectable TX text or wrapping RX token chips.
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Text("[\(msg.utcTime) \(msg.isTx ? "TX" : "RX")]")
@@ -245,8 +286,9 @@ private struct ChatBubbleRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 TokenFlowLayout(spacing: 6, rowSpacing: 4) {
-                    ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
-                        RxTokenChip(token: token, vm: vm)
+                    ForEach(msg.resolvedTokens) { token in
+                        RxTokenChip(token: token, actions: actions)
+                            .equatable()
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,84 +305,77 @@ private struct ChatBubbleRowView: View {
     }
 }
 
-/// @brief Interactive decoded CW word chip supporting callsign heuristic highlighting, double-click callsign capture,
-///        and right-click context menu routing to Callsign, RST Rcvd, Notes, or macOS clipboard.
-private struct RxTokenChip: View {
-    // MARK: - Token State
-
-    /// @brief Single whitespace-separated decoded CW word.
-    let token: String
-    /// @brief Shared ViewModel receiving captured Callsign, RST, or Notes values.
-    @ObservedObject var vm: EngineViewModel
-    /// @brief Tracks pointer hover to apply a translucent cyan highlight pill.
+/// @brief Equatable pre-resolved RX CW word chip with zero ProSign array scans inside `body`.
+///        Recognized ITU callsigns render as clickable links whose single-click populates the QSO Logger Callsign.
+private struct RxTokenChip: View, Equatable {
+    let token: ResolvedRxToken
+    let actions: RxTokenActionHandler
     @State private var hovering = false
 
-    /// @brief Callsign heuristic (3-10 chars, >=2 letters, >=1 digit) for highlighting.
-    private var looksLikeCallsign: Bool {
-        let letters = token.filter(\.isLetter).count
-        let digits = token.filter(\.isNumber).count
-        return token.count >= 3 && token.count <= 10 && letters >= 2 && digits >= 1
+    static func == (lhs: RxTokenChip, rhs: RxTokenChip) -> Bool {
+        lhs.token == rhs.token && lhs.actions == rhs.actions
     }
 
-    // MARK: - View Body
-
-    /// @brief Matches whether this token is an enabled CW ProSign configured in Settings.
-    private var matchedProSign: ProSignItem? {
-        let clean = token.trimmingCharacters(in: CharacterSet(charactersIn: "<>[]().,")).uppercased()
-        return vm.proSigns.first(where: { $0.enabled && $0.code.uppercased() == clean })
-    }
-
-    /// @brief Renders the monospace word chip with ProSign badge styling, hover feedback, double-click capture, and context menu actions.
     var body: some View {
-        Text(matchedProSign != nil ? "<\(token.uppercased())>" : token)
-            .font(.system(size: matchedProSign != nil ? 13 : 15.5,
-                          weight: (looksLikeCallsign || matchedProSign != nil) ? .bold : .medium,
+        let baseView = Text(token.displayText)
+            .font(.system(size: token.isProSign ? 13 : 15.5,
+                          weight: (token.isCallsign || token.isProSign) ? .bold : .medium,
                           design: .monospaced))
-            .foregroundColor(matchedProSign != nil
+            .underline(token.isCallsign, color: Color(red: 0.45, green: 1.0, blue: 0.85).opacity(0.75))
+            .foregroundColor(token.isProSign
                              ? Color(red: 1.0, green: 0.78, blue: 0.25)
-                             : (looksLikeCallsign ? Color(red: 0.55, green: 1.0, blue: 0.85) : Color(red: 0.78, green: 0.96, blue: 0.92)))
-            .padding(.horizontal, matchedProSign != nil ? 5 : 3)
+                             : (token.isCallsign ? Color(red: 0.45, green: 1.0, blue: 0.85) : Color(red: 0.78, green: 0.96, blue: 0.92)))
+            .padding(.horizontal, token.isProSign ? 5 : 3)
             .padding(.vertical, 1)
-            .background(matchedProSign != nil
+            .background(token.isProSign
                         ? Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.16)
-                        : (hovering ? Color.cyan.opacity(0.24) : Color.clear))
+                        : (hovering ? Color.cyan.opacity(token.isCallsign ? 0.30 : 0.20) : Color.clear))
             .cornerRadius(3)
-            .help(matchedProSign.map { "\($0.code): \($0.meaning)" } ?? "")
-            .onHover { hovering = $0 }
-            .onTapGesture(count: 2) {
-                vm.captureTokenAsCallsign(token)
+            .help(token.isProSign ? token.proSignTooltip : (token.isCallsign ? "Click to populate Callsign: \(token.raw)" : ""))
+            .onHover { isOver in
+                hovering = isOver
+                if token.isCallsign {
+                    if isOver {
+                        NSCursor.pointingHand.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
             }
             .contextMenu {
                 Button("Send to Callsign") {
-                    vm.captureTokenAsCallsign(token)
+                    Task { @MainActor in actions.onCallsign(token.raw) }
                 }
                 Button("Send to RST Rcvd") {
-                    vm.captureTokenAsRstRcvd(token)
+                    Task { @MainActor in actions.onRst(token.raw) }
                 }
                 Button("Append to Notes") {
-                    vm.appendTokenToNotes(token)
+                    Task { @MainActor in actions.onNotes(token.raw) }
                 }
                 Divider()
                 Button("Copy Token") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(token, forType: .string)
+                    NSPasteboard.general.setString(token.raw, forType: .string)
                 }
             }
+
+        if token.isCallsign {
+            baseView.onTapGesture(count: 1) {
+                Task { @MainActor in actions.onCallsign(token.raw) }
+            }
+        } else {
+            baseView.onTapGesture(count: 2) {
+                Task { @MainActor in actions.onCallsign(token.raw) }
+            }
+        }
     }
 }
 
 /// @brief Wrapping horizontal flow layout (`SwiftUI.Layout`, macOS 13+) for monospace CW tokens.
 private struct TokenFlowLayout: Layout {
-    /// @brief Horizontal spacing between tokens on the same row (pt).
     var spacing: CGFloat = 6
-    /// @brief Vertical spacing between wrapped rows (pt).
     var rowSpacing: CGFloat = 4
 
-    /// @brief Computes total wrapped bounding size within the proposed width.
-    /// @param proposal Parent width/height proposal (defaults to 600 pt if unspecified).
-    /// @param subviews Token chip subviews to measure.
-    /// @param cache Unused layout cache.
-    /// @return Wrapped `(width, height)`.
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxW = proposal.width ?? 600
         var x: CGFloat = 0
@@ -360,11 +395,6 @@ private struct TokenFlowLayout: Layout {
         return CGSize(width: maxW, height: y + rowH)
     }
 
-    /// @brief Places token subviews left-to-right, wrapping inside `bounds`.
-    /// @param bounds Target bounding rectangle from the parent container.
-    /// @param proposal Proposed view size.
-    /// @param subviews Token chip subviews to place.
-    /// @param cache Unused layout cache.
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
         var y = bounds.minY

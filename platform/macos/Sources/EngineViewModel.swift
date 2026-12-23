@@ -1,9 +1,9 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/EngineViewModel.swift
-// @author: John S. Durham
-// @date: 2026-12-17
-// @description: MainActor SwiftUI ViewModel bridging libkilocw_core, CoreAudio input/output routing, IOKit keyer hot-plug, 15 Hz throttled UI telemetry, and ADIF 3.1.4 logging.
-// @andMore: Tears down output audio graph when Mon is OFF and TX/Test are idle; rate-limits SwiftUI meter/SNR/WPM publishes to 15 Hz.
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-23
+// @description: MainActor SwiftUI ViewModel bridging libkilocw_core, CoreAudio input/output routing, IOKit keyer hot-plug, isolated 15 Hz telemetry, and ADIF 3.1.4 logging.
+// @andMore: Isolates 15 Hz meter/SNR/WPM telemetry into TelemetryViewModel so chat bubbles, logger, and settings never rebuild on timer ticks.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -154,6 +154,10 @@ struct QsoRecordModel: Identifiable, Equatable {
     let rstRcvd: String
     /// @brief Optional contest/program identifier (`<CONTEST_ID>`).
     let contestId: String
+    /// @brief Contacted operator name (`<NAME>`).
+    let name: String
+    /// @brief Contacted station QTH / location (`<QTH>`).
+    let qth: String
     /// @brief Operator freeform comment (`<COMMENT>`).
     let comment: String
     /// @brief Auto-embedded session RX/TX chat transcript (`<NOTES>`).
@@ -207,15 +211,69 @@ final class WaterfallBuffer {
     }
 }
 
+/// @brief Isolated 15 Hz high-frequency telemetry object observed ONLY by the vertical level meter strip
+///        and compact WPM/SNR/LED readouts. Keeping these properties off `EngineViewModel` prevents main-thread
+///        SwiftUI diffing of chat bubbles, token chips, settings, and QSO log rows on every telemetry tick.
+@MainActor
+final class TelemetryViewModel: ObservableObject {
+    /// @brief Live input RMS level in dBFS.
+    @Published var rmsDb: Float = -96.0
+    /// @brief Live decaying peak-hold input level in dBFS.
+    @Published var peakDb: Float = -96.0
+    /// @brief Linear RMS amplitude in `[0.0, 1.0]`.
+    @Published var rmsLinear: Float = 0.0
+    /// @brief Linear peak amplitude in `[0.0, 1.0]`.
+    @Published var peakLinear: Float = 0.0
+    /// @brief `true` when input headroom hits full-scale clipping (`>= 0 dBFS`).
+    @Published var isClipping: Bool = false
+    /// @brief Real-time adaptive Morse decoder speed estimate in WPM.
+    @Published var estimatedWpm: Float = 20.0
+    /// @brief Instantaneous narrowband CW signal-to-noise ratio in dB.
+    @Published var snrDb: Float = 0.0
+    /// @brief `true` while the RX CW envelope detector indicates key-down tone presence.
+    @Published var isRxKeyDown: Bool = false
+    /// @brief `true` while the RX decoder holds a stable carrier lock above squelch.
+    @Published var isSignalLocked: Bool = false
+    /// @brief `true` during instantaneous key-down dit/dah assertion on TX.
+    @Published var isTxKeyDown: Bool = false
+    /// @brief `true` while the C++ core automatically mutes speaker monitor pass-through during active TX.
+    @Published var isSpeakerMonitorTxMuted: Bool = false
+}
+
+/// @brief Standard amateur radio bands paired with their default CW calling/starting frequency in MHz.
+struct BandPreset: Identifiable, Hashable {
+    let band: String
+    let defaultCwFreqMhz: String
+    var id: String { band }
+
+    static let all: [BandPreset] = [
+        BandPreset(band: "160m", defaultCwFreqMhz: "1.810"),
+        BandPreset(band: "80m", defaultCwFreqMhz: "3.530"),
+        BandPreset(band: "60m", defaultCwFreqMhz: "5.332"),
+        BandPreset(band: "40m", defaultCwFreqMhz: "7.030"),
+        BandPreset(band: "30m", defaultCwFreqMhz: "10.106"),
+        BandPreset(band: "20m", defaultCwFreqMhz: "14.030"),
+        BandPreset(band: "17m", defaultCwFreqMhz: "18.080"),
+        BandPreset(band: "15m", defaultCwFreqMhz: "21.030"),
+        BandPreset(band: "12m", defaultCwFreqMhz: "24.900"),
+        BandPreset(band: "10m", defaultCwFreqMhz: "28.030"),
+        BandPreset(band: "6m", defaultCwFreqMhz: "50.090"),
+        BandPreset(band: "2m", defaultCwFreqMhz: "144.050"),
+        BandPreset(band: "70cm", defaultCwFreqMhz: "432.050"),
+    ]
+}
+
 /// @brief Central `@MainActor` ObservableObject coordinating the C++20 `libkilocw_core` engine,
 ///        CoreAudio I/O & 5-tier smart source routing, IOKit USB keyer hot-plug probing,
-///        250 ms self-healing watchdogs, 60 Hz telemetry/waterfall polling, and ADIF 3.1.4 logging.
+///        250 ms self-healing watchdogs, isolated telemetry, and ADIF 3.1.4 logging.
 @MainActor
 final class EngineViewModel: ObservableObject {
     // MARK: - Core Engine, Audio, Serial & Waterfall Handles
 
     /// @brief Owned opaque pointer to the C++20 `libkilocw_core` engine instance (destroyed in `deinit`).
     private let handle: OpaquePointer
+    /// @brief Isolated 15 Hz telemetry store observed only by leaf meter/LED/WPM/SNR views.
+    let telemetry = TelemetryViewModel()
     /// @brief Native macOS CoreAudio enumeration, hot-plug listener, and `AVAudioEngine` I/O manager.
     private let audioManager = CoreAudioManager()
     /// @brief Live IOKit BSD serial arrival/removal watcher for USB keyers.
@@ -249,22 +307,10 @@ final class EngineViewModel: ObservableObject {
     @Published var isSpeakerMonitorOn: Bool = false
     /// @brief Speaker monitor pass-through gain in `[0.0, 1.0]`.
     @Published var speakerMonitorVolume: Float = 0.65
-    /// @brief `true` while the C++ core automatically mutes speaker monitor pass-through during active TX.
-    @Published var isSpeakerMonitorTxMuted: Bool = false
     /// @brief `true` while the built-in offline synthetic CW test signal generator is enabled.
     @Published var isTestSignalOn: Bool = false
     /// @brief Audio pitch (Hz) of the offline synthetic CW test signal (`200`–`1200` Hz).
     @Published var testSignalFreqHz: Float = 700.0
-    /// @brief Live input RMS level in dBFS.
-    @Published var rmsDb: Float = -96.0
-    /// @brief Live decaying peak-hold input level in dBFS.
-    @Published var peakDb: Float = -96.0
-    /// @brief Linear RMS amplitude in `[0.0, 1.0]`.
-    @Published var rmsLinear: Float = 0.0
-    /// @brief Linear peak amplitude in `[0.0, 1.0]`.
-    @Published var peakLinear: Float = 0.0
-    /// @brief `true` when input headroom hits full-scale clipping (`>= 0 dBFS`).
-    @Published var isClipping: Bool = false
     /// @brief Non-empty orange banner message surfaced when CoreAudio fails to open or start a device.
     @Published var audioStatusMessage: String = ""
 
@@ -272,29 +318,33 @@ final class EngineViewModel: ObservableObject {
 
     /// @brief Active CW narrowband decoder & sidetone lock frequency in Hz (`200`–`1200` Hz).
     @Published var lockFreqHz: Float = 700.0
-    /// @brief Operator's preferred sidetone snap preset in Hz (`200`–`750` Hz).
+    /// @brief Active CW filter passband width in Hz (`200`–`750` Hz), synced to DSP bandpass and waterfall cursor width.
+    @Published var filterBandwidthHz: Float = 200.0
+    /// @brief Operator's preferred sidetone pitch preset in Hz (`200`–`750` Hz, configured in Settings).
     @Published var sidetonePresetHz: Float = 700.0
     /// @brief Selected Metal waterfall color map palette.
     @Published var waterfallColorMap: WaterfallColorMapOption = .phosphorThermal
-    /// @brief Real-time adaptive Morse decoder speed estimate in WPM.
-    @Published var estimatedWpm: Float = 20.0
-    /// @brief Instantaneous narrowband CW signal-to-noise ratio in dB.
-    @Published var snrDb: Float = 0.0
     /// @brief Adaptive noise-floor squelch threshold in dB (`6.0`–`24.0`).
     @Published var squelchDb: Float = 14.5
-    /// @brief `true` while the RX CW envelope detector indicates key-down tone presence.
-    @Published var isRxKeyDown: Bool = false
-    /// @brief `true` while the RX decoder holds a stable carrier lock above squelch.
-    @Published var isSignalLocked: Bool = false
     /// @brief Controls automatic bottom-pinning of `RxPaneView`'s chat transcript.
     @Published var autoScrollChat: Bool = true
+    /// @brief When `true`, committing a QSO automatically clears the visible chat display.
+    @Published var autoClearChatOnQsoLogged: Bool = false
+    /// @brief When `true`, snapping/locking onto a new CW signal clears the visible chat display.
+    @Published var autoClearChatOnSignalLock: Bool = false
 
     // MARK: - Ephemeral RAM-Only Session Chat-Room Transcript
 
-    /// @brief Chronological RX/TX session chat bubbles held strictly in RAM and wiped on exit.
+    /// @brief Chronological visible RX/TX session chat bubbles held strictly in RAM and wiped on exit.
     @Published var chatMessages: [ChatMessageModel] = []
-    /// @brief Transient status message displayed in `RxPaneView` after exporting a PDF transcript.
+    /// @brief Transient status message displayed in `RxPaneView` after exporting PDF or SNAP feedback.
     @Published var chatExportToast: String = ""
+    /// @brief Revision counter incremented whenever ProSigns change in Settings to invalidate resolved token caches.
+    private var proSignRevision: Int = 1
+    /// @brief O(1) lookup map of enabled ProSigns keyed by uppercase code (rebuilt only on Settings edit).
+    private var enabledProSignMap: [String: ProSignItem] = [:]
+    /// @brief Per-bubble cache of pre-resolved RX tokens preventing re-tokenization of finalized bubbles.
+    private var resolvedTokenCache: [UInt64: (textCount: Int, revision: Int, tokens: [ResolvedRxToken])] = [:]
 
     // MARK: - Workspace Pane Visibility & Self-Healing Telemetry
 
@@ -334,8 +384,6 @@ final class EngineViewModel: ObservableObject {
     @Published var sidetoneVolume: Float = 0.28
     /// @brief `true` while the C++ TX keyer has active or queued characters draining.
     @Published var isTxTransmitting: Bool = false
-    /// @brief `true` during instantaneous key-down dit/dah assertion on TX.
-    @Published var isTxKeyDown: Bool = false
     /// @brief Snapshot of active, queued, and recent TX FIFO entries displayed in `InlineBottomTxBar`.
     @Published var txQueueItems: [TxQueueItemModel] = []
 
@@ -396,18 +444,44 @@ final class EngineViewModel: ObservableObject {
     }
     /// @brief Amateur radio band automatically derived from `stickyFreqMhz` (e.g., `"40m"`).
     @Published var derivedBand: String = "40m"
+    /// @brief Active operating mode persisted across QSOs (`CW` default).
+    @Published var selectedMode: String = "CW"
+    /// @brief Supported operating modes selectable from the QSO Logger MODE square.
+    static let availableModes: [String] = ["CW", "SSB", "USB", "LSB", "AM", "FM", "FT8", "JS8", "RTTY", "PSK31", "DATA"]
+    /// @brief Supported contest presets selectable when Contest Mode is toggled ON.
+    static let contestPresets: [String] = [
+        "POTA", "SOTA", "SKCC WES", "SKCC SKS", "NAQCC Sprint", "FISTS Sprint",
+        "CWT", "SST", "ARRL Field Day", "Winter Field Day", "ARRL Sweepstakes CW",
+        "CQ WW CW", "CQ WPX CW", "IARU HF", "Ohio QSO Party", "Manual..."
+    ]
+    /// @brief Master Contest Mode toggle in the top bar; persists across consecutive QSOs until turned off.
+    @Published var isContestModeOn: Bool = false
+    /// @brief Selected preset from `contestPresets` when `isContestModeOn` is enabled.
+    @Published var selectedContestPreset: String = "POTA"
+    /// @brief Custom user-entered contest name when `selectedContestPreset == "Manual..."`.
+    @Published var customContestName: String = ""
+    /// @brief Active filter applied to the QSO log list (`""` = All QSOs, or specific contest ID).
+    @Published var qsoContestFilter: String = ""
     /// @brief Active callsign text field input in `QsoLoggerView`.
     @Published var callsignInput: String = ""
     /// @brief Received RST signal report input (resets to `"599"` after commit).
     @Published var rstRcvdInput: String = "599"
     /// @brief Sent RST signal report input (resets to `"599"` after commit).
     @Published var rstSentInput: String = "599"
-    /// @brief Sticky optional `<CONTEST_ID>` tag preserved across consecutive QSOs.
-    @Published var stickyContestId: String = ""
     /// @brief Active QSO log grouping dimension (`.date` or `.contest`).
     @Published var logGroupMode: QsoGroupMode = .date
-    /// @brief Freeform Name / QTH / Comment draft input for the active QSO.
+    /// @brief Contacted operator Name input (`<NAME>`).
+    @Published var nameInput: String = ""
+    /// @brief Contacted station QTH / location input (`<QTH>`).
+    @Published var qthInput: String = ""
+    /// @brief Freeform QSO notes / comment draft input (`<COMMENT>`).
     @Published var notesInput: String = ""
+    /// @brief Resolved `<CONTEST_ID>` string when Contest Mode is active, else empty.
+    var activeContestId: String {
+        guard isContestModeOn else { return "" }
+        let raw = (selectedContestPreset == "Manual...") ? customContestName : selectedContestPreset
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
     /// @brief Total QSO record count persisted in the active ADIF 3.1.4 logbook.
     @Published var qsoCount: Int = 0
     /// @brief Up to 250 most recent QSOs loaded from the persistent ADIF logbook.
@@ -605,6 +679,15 @@ final class EngineViewModel: ObservableObject {
             squelchDb = d.float(forKey: "kilocw.squelchDb")
             kilocw_set_squelch_db(handle, squelchDb)
         }
+        if d.object(forKey: "kilocw.filterBandwidthHz") != nil {
+            let bw = min(max(d.float(forKey: "kilocw.filterBandwidthHz"), 200.0), 750.0)
+            filterBandwidthHz = bw
+            kilocw_set_filter_bandwidth_hz(handle, bw)
+        } else {
+            kilocw_set_filter_bandwidth_hz(handle, filterBandwidthHz)
+        }
+        autoClearChatOnQsoLogged = d.bool(forKey: "kilocw.autoClearOnQso")
+        autoClearChatOnSignalLock = d.bool(forKey: "kilocw.autoClearOnSignalLock")
         if let cm = WaterfallColorMapOption(rawValue: d.integer(forKey: "kilocw.colorMap")) {
             waterfallColorMap = cm
         }
@@ -648,7 +731,10 @@ final class EngineViewModel: ObservableObject {
     func saveSettings() {
         let d = UserDefaults.standard
         d.set(sidetonePresetHz, forKey: "kilocw.defaultSidetoneHz")
+        d.set(filterBandwidthHz, forKey: "kilocw.filterBandwidthHz")
         d.set(squelchDb, forKey: "kilocw.squelchDb")
+        d.set(autoClearChatOnQsoLogged, forKey: "kilocw.autoClearOnQso")
+        d.set(autoClearChatOnSignalLock, forKey: "kilocw.autoClearOnSignalLock")
         d.set(waterfallColorMap.rawValue, forKey: "kilocw.colorMap")
         d.set(keyerPresenceGateEnabled, forKey: "kilocw.presenceGate")
         d.set(farnsworthWpm, forKey: "kilocw.farnsworthWpm")
@@ -708,6 +794,77 @@ final class EngineViewModel: ObservableObject {
             .filter { !$0.isEmpty }
             .joined(separator: ",")
         turnMarkers.withCString { kilocw_set_end_of_turn_prosigns(handle, $0) }
+
+        rebuildProSignLookupAndRefreshTokens()
+    }
+
+    /// @brief Rebuilds the O(1) enabled ProSign lookup dictionary and re-resolves cached RX tokens only when Settings change.
+    private func rebuildProSignLookupAndRefreshTokens() {
+        var map: [String: ProSignItem] = [:]
+        for ps in proSigns where ps.enabled {
+            let key = ps.code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if !key.isEmpty {
+                map[key] = ps
+            }
+        }
+        enabledProSignMap = map
+        proSignRevision += 1
+        resolvedTokenCache.removeAll(keepingCapacity: true)
+        if !chatMessages.isEmpty {
+            chatMessages = chatMessages.map { msg in
+                if msg.isTx { return msg }
+                let resolved = resolveTokens(for: msg.id, text: msg.text)
+                return ChatMessageModel(
+                    id: msg.id,
+                    isTx: false,
+                    utcTime: msg.utcTime,
+                    freqMhz: msg.freqMhz,
+                    band: msg.band,
+                    text: msg.text,
+                    resolvedTokens: resolved
+                )
+            }
+        }
+    }
+
+    /// @brief Resolves RX word tokens once per `(id, text.count, proSignRevision)` so SwiftUI `RxTokenChip.body` does zero scanning.
+    private func resolveTokens(for msgId: UInt64, text: String) -> [ResolvedRxToken] {
+        let len = text.utf8.count
+        if let cached = resolvedTokenCache[msgId],
+           cached.textCount == len,
+           cached.revision == proSignRevision {
+            return cached.tokens
+        }
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        var out: [ResolvedRxToken] = []
+        out.reserveCapacity(words.count)
+        let trimSet = CharacterSet(charactersIn: "<>[]().,!?:;")
+        for (idx, sub) in words.enumerated() {
+            let raw = String(sub)
+            let upperClean = raw.trimmingCharacters(in: trimSet).uppercased()
+            if let ps = enabledProSignMap[upperClean] {
+                out.append(ResolvedRxToken(
+                    id: idx,
+                    raw: raw,
+                    displayText: "<\(raw.uppercased())>",
+                    isCallsign: false,
+                    isProSign: true,
+                    proSignTooltip: "\(ps.code): \(ps.meaning)"
+                ))
+            } else {
+                let isCall = raw.withCString { kilocw_is_valid_callsign($0) }
+                out.append(ResolvedRxToken(
+                    id: idx,
+                    raw: raw,
+                    displayText: raw,
+                    isCallsign: isCall,
+                    isProSign: false,
+                    proSignTooltip: ""
+                ))
+            }
+        }
+        resolvedTokenCache[msgId] = (textCount: len, revision: proSignRevision, tokens: out)
+        return out
     }
 
     /// @brief Appends a new custom ProSign entry, persists settings, and updates chat turn markers.
@@ -1256,16 +1413,32 @@ final class EngineViewModel: ObservableObject {
     /// @brief Locks the narrowband CW decoder bandpass filter and TX sidetone oscillator to `hz` (clamped to `[200, 1200]` Hz).
     /// @param hz Target CW carrier frequency in Hz.
     func setLockFrequency(_ hz: Float) {
+        let prev = lockFreqHz
         let clamped = min(max(hz, KILOCW_WATERFALL_MIN_HZ), KILOCW_WATERFALL_MAX_HZ)
         lockFreqHz = clamped
         kilocw_set_lock_frequency(handle, clamped)
         kilocw_set_sidetone_frequency(handle, clamped)
+        if autoClearChatOnSignalLock && abs(clamped - prev) >= max(40.0, filterBandwidthHz * 0.35) {
+            clearVisibleChat()
+        }
+    }
+
+    /// @brief Updates the DSP bandpass filter bandwidth and waterfall cursor passband width (`200`–`750` Hz).
+    /// @param bwHz Desired filter bandwidth in Hz.
+    func setFilterBandwidthHz(_ bwHz: Float) {
+        let clamped = min(max(bwHz, 200.0), 750.0)
+        filterBandwidthHz = clamped
+        kilocw_set_filter_bandwidth_hz(handle, clamped)
+        UserDefaults.standard.set(clamped, forKey: "kilocw.filterBandwidthHz")
     }
 
     /// @brief Nudges the locked CW frequency by a signed offset (typically +/- 5 Hz from arrows or scroll wheel).
     /// @param deltaHz Signed frequency delta in Hz.
     func nudgeLockFrequency(_ deltaHz: Float) {
-        setLockFrequency(lockFreqHz + deltaHz)
+        let clamped = min(max(lockFreqHz + deltaHz, KILOCW_WATERFALL_MIN_HZ), KILOCW_WATERFALL_MAX_HZ)
+        lockFreqHz = clamped
+        kilocw_set_lock_frequency(handle, clamped)
+        kilocw_set_sidetone_frequency(handle, clamped)
     }
 
     /// @brief Snaps the waterfall reticle and bandpass filter to `hz` (or the currently selected `sidetonePresetHz`).
@@ -1277,6 +1450,31 @@ final class EngineViewModel: ObservableObject {
         setLockFrequency(sidetonePresetHz)
     }
 
+    /// @brief Locates the nearest identifiable CW signal peak above noise relative to the current cursor
+    ///        and moves the waterfall center line dead-on to that signal frequency.
+    func snapToNearestSignal() {
+        var snapped: Float = lockFreqHz
+        if kilocw_snap_to_nearest_signal(handle, &snapped) {
+            let movedSignificantly = abs(snapped - lockFreqHz) >= max(25.0, filterBandwidthHz * 0.25)
+            lockFreqHz = snapped
+            kilocw_set_sidetone_frequency(handle, snapped)
+            if autoClearChatOnSignalLock && movedSignificantly {
+                clearVisibleChat()
+            }
+            let msg = "Snapped to signal at \(Int(snapped.rounded())) Hz"
+            chatExportToast = msg
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                if self?.chatExportToast == msg { self?.chatExportToast = "" }
+            }
+        } else {
+            let msg = "No signal peak above squelch"
+            chatExportToast = msg
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                if self?.chatExportToast == msg { self?.chatExportToast = "" }
+            }
+        }
+    }
+
     /// @brief Updates the adaptive noise-floor squelch threshold in dB on both UI state and `libkilocw_core`.
     /// @param db Threshold in dB (`6.0`–`24.0`).
     func setSquelchDb(_ db: Float) {
@@ -1284,10 +1482,51 @@ final class EngineViewModel: ObservableObject {
         kilocw_set_squelch_db(handle, db)
     }
 
-    /// @brief Immediately wipes all ephemeral RX/TX chat messages from RAM in both C++ core and SwiftUI state.
-    func clearChat() {
-        kilocw_clear_chat(handle)
+    /// @brief Left-Click Clear: clears ONLY the visible chat viewport while keeping session history intact in RAM.
+    func clearVisibleChat() {
+        kilocw_clear_visible_chat(handle)
         chatMessages = []
+    }
+
+    /// @brief Right-Click Delete All: permanently wipes both visible chat and underlying in-memory session history.
+    func deleteAllChatMessages() {
+        kilocw_clear_chat(handle)
+        resolvedTokenCache.removeAll(keepingCapacity: true)
+        chatMessages = []
+    }
+
+    /// @brief Legacy alias forwarding to viewport-only clear.
+    func clearChat() {
+        clearVisibleChat()
+    }
+
+    /// @brief Selects an amateur radio band from the interactive Band square dropdown and sets its standard CW frequency.
+    func selectBandPreset(_ preset: BandPreset) {
+        stickyFreqMhz = preset.defaultCwFreqMhz
+        derivedBand = preset.band
+    }
+
+    /// @brief Prints the QSO logbook via native macOS `NSPrintOperation` for either ALL QSOs or a specific Contest.
+    func printQsoLog(contestId: String? = nil) {
+        let trimmedContest = contestId?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        let targetRecords: [QsoRecordModel]
+        let scopeTitle: String
+        if trimmedContest.isEmpty {
+            targetRecords = recentQsos
+            scopeTitle = "ALL QSOs"
+        } else {
+            targetRecords = recentQsos.filter {
+                $0.contestId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == trimmedContest
+            }
+            scopeTitle = "CONTEST: \(trimmedContest)"
+        }
+        let opSummary = [myOperatorName, myGridSquare, myQth].filter { !$0.isEmpty }.joined(separator: " • ")
+        QsoLogPrinter.printLog(
+            records: targetRecords,
+            scopeTitle: scopeTitle,
+            stationCallsign: myCallsign,
+            operatorSummary: opSummary
+        )
     }
 
     /// @brief Exports the current ephemeral session chat transcript to a color-coded multi-page PDF via `PdfTranscriptExporter`.
@@ -1671,19 +1910,26 @@ final class EngineViewModel: ObservableObject {
         writeCString(utcTime, to: &rec.time_off)
         writeCString(stickyFreqMhz.trimmingCharacters(in: .whitespaces), to: &rec.freq_mhz)
         writeCString(derivedBand, to: &rec.band)
-        writeCString("CW", to: &rec.mode)
+        writeCString(selectedMode.isEmpty ? "CW" : selectedMode, to: &rec.mode)
         writeCString(rstSentInput.isEmpty ? "599" : rstSentInput, to: &rec.rst_sent)
         writeCString(rstRcvdInput.isEmpty ? "599" : rstRcvdInput, to: &rec.rst_rcvd)
-        writeCString(stickyContestId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), to: &rec.contest_id)
+        writeCString(activeContestId, to: &rec.contest_id)
+        writeCString(nameInput.trimmingCharacters(in: .whitespacesAndNewlines), to: &rec.name)
+        writeCString(qthInput.trimmingCharacters(in: .whitespacesAndNewlines), to: &rec.qth)
         writeCString(notesInput.trimmingCharacters(in: .whitespacesAndNewlines), to: &rec.comment)
         // Leave rec.notes empty so core engine automatically embeds the active RX/TX chat transcript into ADIF <NOTES>.
 
         if kilocw_log_qso(handle, &rec) {
             callsignInput = ""
+            nameInput = ""
+            qthInput = ""
             notesInput = ""
             rstRcvdInput = "599"
             rstSentInput = "599"
             qsoTimeOn = ""
+            if autoClearChatOnQsoLogged {
+                clearVisibleChat()
+            }
             reloadQsoState()
             refreshOrdnanceStatus()
             qsoFocusCallsignTrigger += 1
@@ -1829,6 +2075,8 @@ final class EngineViewModel: ObservableObject {
                 rstSent: readCString(r.rst_sent),
                 rstRcvd: readCString(r.rst_rcvd),
                 contestId: readCString(r.contest_id),
+                name: readCString(r.name),
+                qth: readCString(r.qth),
                 comment: readCString(r.comment),
                 notes: readCString(r.notes)
             ))
@@ -1853,26 +2101,40 @@ final class EngineViewModel: ObservableObject {
         // Pull \x03<char> physical paddle echoes into the TX chat bubble.
         _ = kilocw_poll_keyer_paddle_echo(handle, nil, 0)
 
-        // Publish chat changes only on diff.
-        let chatCount = Int(kilocw_get_chat_messages(handle, &chatScratch, chatScratch.count))
-        var nextChat: [ChatMessageModel] = []
-        nextChat.reserveCapacity(chatCount)
-        for i in 0..<chatCount {
-            let m = chatScratch[i]
-            nextChat.append(ChatMessageModel(
-                id: m.id,
-                isTx: m.direction == 1,
-                utcTime: readCString(m.utc_time),
-                freqMhz: readCString(m.freq_mhz),
-                band: readCString(m.band),
-                text: readCString(m.text)
-            ))
+        // Publish visible chat changes ONLY on diff, pre-resolving RX tokens once per changed bubble.
+        let chatCount = Int(kilocw_get_visible_chat_messages(handle, &chatScratch, chatScratch.count))
+        var chatChanged = (chatCount != chatMessages.count)
+        if !chatChanged {
+            for i in 0..<chatCount {
+                let m = chatScratch[i]
+                if m.id != chatMessages[i].id || readCString(m.text) != chatMessages[i].text {
+                    chatChanged = true
+                    break
+                }
+            }
         }
-        if nextChat != chatMessages {
+        if chatChanged {
+            var nextChat: [ChatMessageModel] = []
+            nextChat.reserveCapacity(chatCount)
+            for i in 0..<chatCount {
+                let m = chatScratch[i]
+                let isTx = (m.direction == 1)
+                let txt = readCString(m.text)
+                let tokens = isTx ? [] : resolveTokens(for: m.id, text: txt)
+                nextChat.append(ChatMessageModel(
+                    id: m.id,
+                    isTx: isTx,
+                    utcTime: readCString(m.utc_time),
+                    freqMhz: readCString(m.freq_mhz),
+                    band: readCString(m.band),
+                    text: txt,
+                    resolvedTokens: tokens
+                ))
+            }
             chatMessages = nextChat
         }
 
-        // Rate-limit @Published level meter, SNR, and WPM SwiftUI refreshes to 15 Hz to keep CPU/GPU cool.
+        // Rate-limit isolated TelemetryViewModel publishes to 15 Hz (zero EngineViewModel churn!).
         let now = ProcessInfo.processInfo.systemUptime
         guard (now - lastTelemetryPublishTime) >= (1.0 / 15.0) else {
             return
@@ -1880,17 +2142,17 @@ final class EngineViewModel: ObservableObject {
         lastTelemetryPublishTime = now
 
         let m = kilocw_get_audio_metrics(handle)
-        if abs(rmsDb - m.rms_db) >= 0.25 { rmsDb = m.rms_db }
-        if abs(peakDb - m.peak_db) >= 0.25 { peakDb = m.peak_db }
-        if abs(rmsLinear - m.rms) >= 0.005 { rmsLinear = m.rms }
-        if abs(peakLinear - m.peak) >= 0.005 { peakLinear = m.peak }
-        if isClipping != m.clipping { isClipping = m.clipping }
+        if abs(telemetry.rmsDb - m.rms_db) >= 0.25 { telemetry.rmsDb = m.rms_db }
+        if abs(telemetry.peakDb - m.peak_db) >= 0.25 { telemetry.peakDb = m.peak_db }
+        if abs(telemetry.rmsLinear - m.rms) >= 0.005 { telemetry.rmsLinear = m.rms }
+        if abs(telemetry.peakLinear - m.peak) >= 0.005 { telemetry.peakLinear = m.peak }
+        if telemetry.isClipping != m.clipping { telemetry.isClipping = m.clipping }
 
         let t = kilocw_get_telemetry(handle)
-        if abs(estimatedWpm - t.estimated_wpm) >= 0.2 { estimatedWpm = t.estimated_wpm }
-        if abs(snrDb - t.snr_db) >= 0.2 { snrDb = t.snr_db }
-        if isRxKeyDown != t.key_down { isRxKeyDown = t.key_down }
-        if isSignalLocked != t.signal_locked { isSignalLocked = t.signal_locked }
+        if abs(telemetry.estimatedWpm - t.estimated_wpm) >= 0.2 { telemetry.estimatedWpm = t.estimated_wpm }
+        if abs(telemetry.snrDb - t.snr_db) >= 0.2 { telemetry.snrDb = t.snr_db }
+        if telemetry.isRxKeyDown != t.key_down { telemetry.isRxKeyDown = t.key_down }
+        if telemetry.isSignalLocked != t.signal_locked { telemetry.isSignalLocked = t.signal_locked }
 
         let txNow = kilocw_tx_is_transmitting(handle)
         let txKeyNow = kilocw_tx_is_key_down(handle)
@@ -1901,13 +2163,15 @@ final class EngineViewModel: ObservableObject {
                 syncOutputEngineLifecycle()
             }
         }
-        if isTxKeyDown != txKeyNow { isTxKeyDown = txKeyNow }
-        if isSpeakerMonitorTxMuted != monMuteNow { isSpeakerMonitorTxMuted = monMuteNow }
+        if telemetry.isTxKeyDown != txKeyNow { telemetry.isTxKeyDown = txKeyNow }
+        if telemetry.isSpeakerMonitorTxMuted != monMuteNow { telemetry.isSpeakerMonitorTxMuted = monMuteNow }
         if txSyncToRx {
             let nextWpm = kilocw_get_tx_wpm(handle)
-            if abs(txWpm - nextWpm) >= 0.2 { txWpm = nextWpm }
+            if abs(txWpm - nextWpm) >= 0.5 { txWpm = nextWpm }
         }
-        refreshTxQueueSnapshot()
+        if txNow || !txQueueItems.isEmpty {
+            refreshTxQueueSnapshot()
+        }
     }
 
     /// @brief Copies the latest TX FIFO queue snapshot from `libkilocw_core` into `txQueueItems` if changed.

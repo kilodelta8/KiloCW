@@ -16,7 +16,7 @@
 namespace kilocw {
 
 /// @brief Semantic version string for the KiloCW core library.
-inline constexpr const char* kVersionString = "1.0.0-Alpha";
+inline constexpr const char* kVersionString = "1.1.1-Alpha";
 
 /// @brief Default audio sample rate in Hertz used by the RX and TX pipelines.
 inline constexpr int kDefaultSampleRate = 48000;
@@ -240,7 +240,11 @@ struct QsoRecord {
     std::string rst_rcvd;
     /// @brief Optional contest identifier (`<CONTEST_ID>`), e.g. `"POTA"`, `"CWT"`, `"FIELD-DAY"`.
     std::string contest_id;
-    /// @brief Short single-line operator comment such as name or QTH (`<COMMENT>`).
+    /// @brief Contacted operator name (`<NAME>`).
+    std::string name;
+    /// @brief Contacted station location / QTH (`<QTH>`).
+    std::string qth;
+    /// @brief Short single-line operator comment (`<COMMENT>`).
     std::string comment;
     /// @brief Multi-line QSO notes, typically auto-populated with the active RX/TX chat transcript (`<NOTES>`).
     std::string notes;

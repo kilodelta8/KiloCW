@@ -1,8 +1,8 @@
 #---------------------------------------------
 # @file: .github/workflows/release.yml
-# @author: John S. Durham
-# @date: 2026-12-17
-# @description: Build & Publish KiloCW v1.0.0-Alpha Release artifacts for macOS, Linux (GTK4 .deb + tarball), and Windows x64.
+# @author: John Durham (KD8UFZ)
+# @date: 2026-12-23
+# @description: Build & Publish KiloCW v1.1.1-Alpha Release artifacts for macOS, Linux (GTK4 .deb + tarball), and Windows x64.
 # @andMore: Strictly omits llvm; requires GTK4 on Linux and validates .deb dependencies and desktop entry.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
@@ -134,7 +134,7 @@ jobs:
           Priority: optional
           Architecture: amd64
           Depends: libgtk-4-1, libepoxy0, libasound2 | libasound2t64, libpulse0
-          Maintainer: John S. Durham (KD8UFZ) <kilo.kilo.delta8@gmail.com>
+          Maintainer: John Durham (KD8UFZ) <kilo.kilo.delta8@gmail.com>
           Description: Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
           EOF
 

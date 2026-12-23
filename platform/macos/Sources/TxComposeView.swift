@@ -8,6 +8,21 @@
 
 import SwiftUI
 
+/// @brief Isolated TX key-down LED leaf view observing only `TelemetryViewModel.isTxKeyDown`.
+private struct TxKeyDownLed: View {
+    @ObservedObject var telemetry: TelemetryViewModel
+    let isUnlocked: Bool
+    let isTransmitting: Bool
+
+    var body: some View {
+        Circle()
+            .fill(!isUnlocked
+                  ? Color(white: 0.35)
+                  : (telemetry.isTxKeyDown ? Color.red : (isTransmitting ? Color.orange : Color(red: 1.0, green: 0.72, blue: 0.14))))
+            .frame(width: 7, height: 7)
+    }
+}
+
 /// @brief Docked horizontal TX bar at the bottom of the chat pane (`Cmd+I` / `Ctrl+I` focuses it).
 ///        Grayed out until a USB keyer (or simulator) is connected. Includes SAIT live keying,
 ///        WPM sync, station/ProSign macros, FIFO progress banner, and `0x18` abort.
@@ -137,11 +152,11 @@ struct InlineBottomTxBar: View {
 
             HStack(spacing: 8) {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(!vm.isTextTxUnlocked
-                              ? Color(white: 0.35)
-                              : (vm.isTxKeyDown ? Color.red : (vm.isTxTransmitting ? Color.orange : Color(red: 1.0, green: 0.72, blue: 0.14))))
-                        .frame(width: 7, height: 7)
+                    TxKeyDownLed(
+                        telemetry: vm.telemetry,
+                        isUnlocked: vm.isTextTxUnlocked,
+                        isTransmitting: vm.isTxTransmitting
+                    )
                     Text("TX")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(vm.isTextTxUnlocked ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color(white: 0.45))

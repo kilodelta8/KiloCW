@@ -103,6 +103,16 @@ private:
     /// @brief Re-estimates `dit_ms_` from the recent mark duration history via bimodal dit/dah clustering.
     void update_wpm_from_marks();
 
+    /// @brief Records a completed silence gap to adapt intra-character and inter-character spacing baselines.
+    /// @param duration_ms Measured key-up silence duration in milliseconds.
+    void on_space_complete(float duration_ms);
+
+    /// @brief Computes the current adaptive inter-character boundary threshold in milliseconds.
+    float char_space_threshold_ms() const noexcept;
+
+    /// @brief Computes the current adaptive word-space threshold in milliseconds.
+    float word_space_threshold_ms() const noexcept;
+
     /// @brief Decodes `current_pattern_` via `MorseTable`, emits the result, and clears the pattern buffer.
     void emit_current_pattern();
 
@@ -177,11 +187,21 @@ private:
     std::deque<float> recent_marks_;
     /// @brief Maximum number of recent mark durations retained for WPM estimation.
     static constexpr size_t kMaxMarkHistory = 24;
+    /// @brief Tracked intra-character element gap in milliseconds (nominally 1 * dit).
+    float elem_space_ms_ = 60.0f;
+    /// @brief Tracked inter-character space baseline in milliseconds (nominally 3 * dit, higher for Farnsworth).
+    float char_space_ms_ = 180.0f;
+    /// @brief Rolling history of non-element silence gaps (ms) used to separate inter-char vs inter-word spaces.
+    std::deque<float> recent_gaps_;
+    /// @brief Maximum number of recent inter-character/word gap durations retained for spacing adaptation.
+    static constexpr size_t kMaxGapHistory = 24;
 
     /// @brief Accumulated dot/dash sequence for the character currently being received.
     std::string current_pattern_;
     /// @brief Guard flag preventing duplicate word spaces during extended silence.
     bool word_space_emitted_ = true;
+    /// @brief Guard flag ensuring two consecutive spaces are never emitted back-to-back.
+    bool last_emitted_was_space_ = true;
     /// @brief Tracks whether at least one character has been decoded since reset (prevents leading spaces).
     bool has_emitted_char_ = false;
 

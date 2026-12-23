@@ -157,11 +157,23 @@ void KiloCWEngine::clear_rx() {
     rx_text_buffer_.clear();
 }
 
-/// @brief Sets the RX CW decoder lock pitch in Hz.
+/// @brief Sets the RX CW decoder lock pitch in Hz, starting a new RX bubble when tuning to a different signal.
 /// @param freq_hz Target tone frequency in Hz.
 void KiloCWEngine::set_lock_frequency(float freq_hz) {
-    std::lock_guard<std::mutex> lock(rx_mu_);
-    rx_pipeline_.set_lock_frequency(freq_hz);
+    bool start_new_bubble = false;
+    {
+        std::lock_guard<std::mutex> lock(rx_mu_);
+        rx_pipeline_.set_lock_frequency(freq_hz);
+        const float actual = rx_pipeline_.lock_frequency();
+        const float retune_thresh = std::max(40.0f, rx_pipeline_.filter_bandwidth_hz() * 0.35f);
+        if (std::abs(actual - last_bubble_freq_hz_) >= retune_thresh) {
+            last_bubble_freq_hz_ = actual;
+            start_new_bubble = true;
+        }
+    }
+    if (start_new_bubble) {
+        chat_transcript_.begin_new_rx_turn();
+    }
 }
 
 /// @brief Returns the currently tuned RX CW decoder lock pitch in Hz.
@@ -174,8 +186,61 @@ float KiloCWEngine::lock_frequency() const {
 /// @brief Adjusts the RX CW lock pitch relative to its current frequency.
 /// @param delta_hz Signed frequency offset in Hz.
 void KiloCWEngine::nudge_lock_frequency(float delta_hz) {
+    bool start_new_bubble = false;
+    {
+        std::lock_guard<std::mutex> lock(rx_mu_);
+        rx_pipeline_.set_lock_frequency(rx_pipeline_.lock_frequency() + delta_hz);
+        const float actual = rx_pipeline_.lock_frequency();
+        const float retune_thresh = std::max(40.0f, rx_pipeline_.filter_bandwidth_hz() * 0.35f);
+        if (std::abs(actual - last_bubble_freq_hz_) >= retune_thresh) {
+            last_bubble_freq_hz_ = actual;
+            start_new_bubble = true;
+        }
+    }
+    if (start_new_bubble) {
+        chat_transcript_.begin_new_rx_turn();
+    }
+}
+
+/// @brief Sets the narrowband CW filter passband width in Hz (`50..750 Hz`).
+void KiloCWEngine::set_filter_bandwidth_hz(float bw_hz) {
     std::lock_guard<std::mutex> lock(rx_mu_);
-    rx_pipeline_.set_lock_frequency(rx_pipeline_.lock_frequency() + delta_hz);
+    rx_pipeline_.set_filter_bandwidth_hz(bw_hz);
+}
+
+/// @brief Returns the active narrowband CW filter passband width in Hz.
+float KiloCWEngine::filter_bandwidth_hz() const {
+    std::lock_guard<std::mutex> lock(rx_mu_);
+    return rx_pipeline_.filter_bandwidth_hz();
+}
+
+/// @brief Snaps the decoder lock frequency dead-on to the nearest identifiable CW signal peak relative to the cursor.
+bool KiloCWEngine::snap_to_nearest_signal(float& out_snapped_hz) {
+    bool found = false;
+    bool moved_signal = false;
+    float snapped_hz = kDefaultSidetoneHz;
+    {
+        std::lock_guard<std::mutex> lock(rx_mu_);
+        const float cur_hz = rx_pipeline_.lock_frequency();
+        found = rx_pipeline_.find_nearest_signal_peak_hz(cur_hz, snapped_hz);
+        if (found) {
+            rx_pipeline_.set_lock_frequency(snapped_hz);
+            const float actual = rx_pipeline_.lock_frequency();
+            snapped_hz = actual;
+            const float move_thresh = std::max(25.0f, rx_pipeline_.filter_bandwidth_hz() * 0.25f);
+            if (std::abs(actual - last_bubble_freq_hz_) >= move_thresh) {
+                last_bubble_freq_hz_ = actual;
+                moved_signal = true;
+            }
+        }
+    }
+    if (found) {
+        out_snapped_hz = snapped_hz;
+        if (moved_signal) {
+            chat_transcript_.begin_new_rx_turn();
+        }
+    }
+    return found;
 }
 
 /// @brief Sets the RX CW decoder squelch threshold in dB SNR.
@@ -229,7 +294,17 @@ std::vector<ChatMessage> KiloCWEngine::chat_snapshot() const {
     return chat_transcript_.snapshot();
 }
 
-/// @brief Clears both the session chat transcript and any buffered raw RX text.
+/// @brief Returns only the currently visible session chat bubbles (respecting viewport-only clears).
+std::vector<ChatMessage> KiloCWEngine::visible_chat_snapshot() const {
+    return chat_transcript_.visible_snapshot();
+}
+
+/// @brief Clears only the visible chat viewport while retaining underlying session history in RAM.
+void KiloCWEngine::clear_visible_chat() {
+    chat_transcript_.hide_visible_messages();
+}
+
+/// @brief Permanently clears both the session chat transcript and any buffered raw RX text.
 void KiloCWEngine::clear_chat() {
     chat_transcript_.clear();
     clear_rx();
@@ -486,7 +561,7 @@ KeyerStatus KiloCWEngine::keyer_status() const {
         s.profile_id = "kilocw_native";
         s.profile_name = "KiloCW Keyer (Simulated TRS-USB)";
         s.device_path = "sim://kilocw-usb-keyer";
-        s.firmware_banner = "KILOCW-SIM v1.0.0-Alpha";
+        s.firmware_banner = "KILOCW-SIM v1.1.1-Alpha";
         s.paired_audio_hint = "KiloCW";
         s.has_integrated_trs_audio = true;
     } else {

@@ -1,9 +1,9 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/MetalWaterfallView.swift
-// @author: John S. Durham
-// @date: 2026-12-17
-// @description: Low-power integrated-GPU Metal spectrogram waterfall view (20 fps event-driven), pointer/scroll tuning handler, frequency ruler, and vertical audio meter.
-// @andMore: Prefers isLowPower Metal device so dual-GPU Intel MacBook Pros stay cool on integrated graphics.
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-23
+// @description: Low-power integrated-GPU Metal spectrogram waterfall view (20 fps event-driven), dynamic bandwidth passband cursor, pointer/scroll tuning handler, frequency ruler, and Canvas vertical audio meter.
+// @andMore: Prefers isLowPower Metal device so dual-GPU Intel MacBook Pros stay cool on integrated graphics; isolates 15 Hz meter and keyDown telemetry into leaf views.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
@@ -147,6 +147,8 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
     private var headRow: Int = 0
     /// @brief Active locked CW pitch in Hz synced from SwiftUI.
     var lockFreqHz: Float = 700.0
+    /// @brief Active CW filter passband width in Hz (`200..750 Hz`) synced to the waterfall passband bracket width.
+    var filterBandwidthHz: Float = 200.0
     /// @brief Currently hovered cursor frequency in Hz, or `nil` if pointer is outside the canvas.
     var hoverFreqHz: Float?
     /// @brief Live CW key-down detection state tinting the passband and lock reticle.
@@ -287,7 +289,7 @@ final class WaterfallRenderer: NSObject, MTKViewDelegate {
         var uniforms = WaterfallUniforms(
             headRowNorm: (Float(headRow) + 0.5) / Float(rows),
             lockNorm: lockNorm,
-            passbandHalf: 44.0 / span,
+            passbandHalf: (filterBandwidthHz * 0.5) / span,
             hoverNorm: hoverNorm,
             minDb: -90.0,
             maxDb: -12.0,
@@ -339,6 +341,8 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
     let buffer: WaterfallBuffer
     /// @brief Active locked CW pitch in Hz.
     let lockFreqHz: Float
+    /// @brief Active CW filter passband width in Hz (`200..750 Hz`).
+    let filterBandwidthHz: Float
     /// @brief Live RX key-down state forwarded to shader uniforms.
     let keyDown: Bool
     /// @brief Selected waterfall colormap index (`0..3`).
@@ -393,11 +397,13 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
     func updateNSView(_ nsView: InteractiveWaterfallMTKView, context: Context) {
         guard let r = context.coordinator.renderer else { return }
         let changed = (r.lockFreqHz != lockFreqHz) ||
+            (r.filterBandwidthHz != filterBandwidthHz) ||
             (r.hoverFreqHz != hoverFreqHz) ||
             (r.keyDown != keyDown) ||
             (r.colorMapIndex != colorMapIndex)
         if changed {
             r.lockFreqHz = lockFreqHz
+            r.filterBandwidthHz = filterBandwidthHz
             r.hoverFreqHz = hoverFreqHz
             r.keyDown = keyDown
             r.colorMapIndex = colorMapIndex
@@ -406,11 +412,57 @@ struct MetalWaterfallCanvas: NSViewRepresentable {
     }
 }
 
+/// @brief Leaf view observing only `TelemetryViewModel.isRxKeyDown` for the ruler lock badge.
+private struct WaterfallLockBadge: View {
+    @ObservedObject var telemetry: TelemetryViewModel
+    let lockFreqHz: Float
+    let width: CGFloat
+
+    var body: some View {
+        let lockNorm = CGFloat(lockFreqHz - KILOCW_WATERFALL_MIN_HZ) /
+            CGFloat(KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ)
+        let lockX = min(max(lockNorm * width, 36), width - 36)
+        Text("\(Int(lockFreqHz.rounded())) Hz")
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundColor(.black)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(telemetry.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14))
+            .cornerRadius(3)
+            .position(x: lockX, y: 10)
+    }
+}
+
+/// @brief Leaf wrapper forwarding `TelemetryViewModel.isRxKeyDown` to `MetalWaterfallCanvas` without invalidating parent panels.
+private struct WaterfallCanvasTelemetryHost: View {
+    @ObservedObject var telemetry: TelemetryViewModel
+    let buffer: WaterfallBuffer
+    let lockFreqHz: Float
+    let filterBandwidthHz: Float
+    let colorMapIndex: Int
+    @Binding var hoverFreqHz: Float?
+    let onSelectFrequency: (Float) -> Void
+    let onNudgeFrequency: (Float) -> Void
+
+    var body: some View {
+        MetalWaterfallCanvas(
+            buffer: buffer,
+            lockFreqHz: lockFreqHz,
+            filterBandwidthHz: filterBandwidthHz,
+            keyDown: telemetry.isRxKeyDown,
+            colorMapIndex: colorMapIndex,
+            hoverFreqHz: $hoverFreqHz,
+            onSelectFrequency: onSelectFrequency,
+            onNudgeFrequency: onNudgeFrequency
+        )
+    }
+}
+
 /// @brief Waterfall panel combining the 200-1,200 Hz ruler, Metal canvas, hover readout, and vertical audio meter.
 struct WaterfallPanelView: View {
     // MARK: - Observed ViewModel & Hover State
 
-    /// @brief Shared ViewModel supplying FFT rows, lock frequency, colormap, and audio levels.
+    /// @brief Shared ViewModel supplying FFT rows, lock frequency, filter bandwidth, and colormap.
     @ObservedObject var vm: EngineViewModel
     /// @brief Frequency (Hz) under the pointer, or `nil` when not hovering.
     @State private var hoverFreqHz: Float? = nil
@@ -438,26 +490,21 @@ struct WaterfallPanelView: View {
                                 .position(x: min(max(x, 18), geo.size.width - 20), y: 10)
                         }
 
-                        let lockNorm = CGFloat(vm.lockFreqHz - KILOCW_WATERFALL_MIN_HZ) /
-                            CGFloat(KILOCW_WATERFALL_MAX_HZ - KILOCW_WATERFALL_MIN_HZ)
-                        let lockX = min(max(lockNorm * geo.size.width, 36), geo.size.width - 36)
-                        Text("\(Int(vm.lockFreqHz.rounded())) Hz")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(vm.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14))
-                            .cornerRadius(3)
-                            .position(x: lockX, y: 10)
+                        WaterfallLockBadge(
+                            telemetry: vm.telemetry,
+                            lockFreqHz: vm.lockFreqHz,
+                            width: geo.size.width
+                        )
                     }
                 }
                 .frame(height: 20)
 
                 ZStack(alignment: .topTrailing) {
-                    MetalWaterfallCanvas(
+                    WaterfallCanvasTelemetryHost(
+                        telemetry: vm.telemetry,
                         buffer: vm.waterfallBuffer,
                         lockFreqHz: vm.lockFreqHz,
-                        keyDown: vm.isRxKeyDown,
+                        filterBandwidthHz: vm.filterBandwidthHz,
                         colorMapIndex: vm.waterfallColorMap.rawValue,
                         hoverFreqHz: $hoverFreqHz,
                         onSelectFrequency: { vm.setLockFrequency($0) },
@@ -470,7 +517,7 @@ struct WaterfallPanelView: View {
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundColor(Color(red: 0.65, green: 0.88, blue: 1.0))
                         }
-                        Text("Click to lock  •  Scroll / ←→ ±5 Hz")
+                        Text("BW \(Int(vm.filterBandwidthHz.rounded())) Hz  •  Click to lock  •  Scroll / ←→ ±5 Hz")
                             .font(.system(size: 10, weight: .regular, design: .monospaced))
                             .foregroundColor(Color(white: 0.65))
                     }
@@ -483,12 +530,8 @@ struct WaterfallPanelView: View {
                 }
             }
 
-            VerticalWaterfallAudioMeter(
-                rmsDb: vm.rmsDb,
-                peakDb: vm.peakDb,
-                clipping: vm.isClipping
-            )
-            .frame(width: 26)
+            VerticalWaterfallAudioMeter(telemetry: vm.telemetry)
+                .frame(width: 26)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 6)
@@ -498,33 +541,17 @@ struct WaterfallPanelView: View {
     }
 }
 
-/// @brief 24-segment vertical RMS + peak-hold meter with 0 dBFS clip indicator and dB readout.
+/// @brief Lightweight Canvas-drawn 24-segment vertical RMS + peak-hold meter observing ONLY `TelemetryViewModel`.
 private struct VerticalWaterfallAudioMeter: View {
-    // MARK: - Meter Inputs & Constants
+    @ObservedObject var telemetry: TelemetryViewModel
 
-    /// @brief RMS input level in dBFS.
-    let rmsDb: Float
-    /// @brief Decaying peak-hold level in dBFS.
-    let peakDb: Float
-    /// @brief `true` when input hits 0 dBFS clipping.
-    let clipping: Bool
-
-    /// @brief Number of LED segments from -60 dBFS to 0 dBFS.
     private let segmentCount = 24
 
-    // MARK: - Scaling & Color Mapping
-
-    /// @brief Maps `[-60, 0]` dBFS linearly to `[0.0, 1.0]`.
-    /// @param db Input level in dBFS.
-    /// @return Clamped scalar in `[0.0, 1.0]`.
     private func dbToNorm(_ db: Float) -> CGFloat {
         let clamped = min(max(db, -60.0), 0.0)
         return CGFloat((clamped + 60.0) / 60.0)
     }
 
-    /// @brief LED color by height fraction (green <70%, yellow 70-90%, red >=90%).
-    /// @param idx Zero-based segment index from the bottom (-60 dBFS).
-    /// @return Segment color.
     private func segmentColor(indexFromBottom idx: Int) -> Color {
         let frac = Double(idx + 1) / Double(segmentCount)
         if frac >= 0.90 {
@@ -536,10 +563,11 @@ private struct VerticalWaterfallAudioMeter: View {
         }
     }
 
-    // MARK: - View Body
-
-    /// @brief Renders the 0 dB clip indicator, 24-segment LED stack, and numeric dB readout.
     var body: some View {
+        let rmsDb = telemetry.rmsDb
+        let peakDb = telemetry.peakDb
+        let clipping = telemetry.isClipping
+
         VStack(spacing: 3) {
             Text("0dB")
                 .font(.system(size: 7.5, weight: .bold, design: .monospaced))
@@ -549,25 +577,25 @@ private struct VerticalWaterfallAudioMeter: View {
                 .background(clipping ? Color.red : Color.black.opacity(0.55))
                 .cornerRadius(2)
 
-            GeometryReader { geo in
+            Canvas { ctx, size in
                 let rmsNorm = dbToNorm(rmsDb)
                 let peakNorm = dbToNorm(peakDb)
                 let activeSegments = Int((rmsNorm * CGFloat(segmentCount)).rounded(.down))
-                let peakSegment = Int((peakNorm * CGFloat(segmentCount)).rounded(.down)) - 1
+                let peakSegment = min(max(Int((peakNorm * CGFloat(segmentCount)).rounded(.down)) - 1, 0), segmentCount - 1)
+                let spacing: CGFloat = 1.5
+                let segH = max(1.0, (size.height - spacing * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
 
-                VStack(spacing: 1.5) {
-                    ForEach((0..<segmentCount).reversed(), id: \.self) { idx in
-                        let isLit = idx < activeSegments
-                        let isPeak = (peakDb > -57.0) && (idx == min(max(peakSegment, 0), segmentCount - 1))
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(
-                                isPeak
-                                    ? (idx >= Int(Double(segmentCount) * 0.9) ? Color.red : Color.white)
-                                    : (isLit ? segmentColor(indexFromBottom: idx) : Color.white.opacity(0.07))
-                            )
-                    }
+                for idx in 0..<segmentCount {
+                    let rowFromTop = segmentCount - 1 - idx
+                    let y = CGFloat(rowFromTop) * (segH + spacing)
+                    let rect = CGRect(x: 0, y: y, width: size.width, height: segH)
+                    let isLit = idx < activeSegments
+                    let isPeak = (peakDb > -57.0) && (idx == peakSegment)
+                    let fill: Color = isPeak
+                        ? (idx >= Int(Double(segmentCount) * 0.9) ? Color.red : Color.white)
+                        : (isLit ? segmentColor(indexFromBottom: idx) : Color.white.opacity(0.07))
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(fill))
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
             }
 
             Text(rmsDb <= -60.0 ? "-∞" : String(format: "%.0f", rmsDb))

@@ -159,6 +159,10 @@ typedef struct KiloCWQsoRecord {
     char rst_rcvd[16];
     /// @brief Null-terminated optional ADIF `<CONTEST_ID>` (e.g., `"POTA"`, `"CWT"`).
     char contest_id[64];
+    /// @brief Null-terminated contacted operator name (`<NAME>`).
+    char name[64];
+    /// @brief Null-terminated contacted station QTH / location (`<QTH>`).
+    char qth[96];
     /// @brief Null-terminated short single-line QSO comment (`<COMMENT>`).
     char comment[256];
     /// @brief Null-terminated multi-line QSO notes / auto-attached chat transcript (`<NOTES>`).
@@ -268,6 +272,18 @@ float kilocw_get_lock_frequency(const KiloCWEngineHandle* handle);
 /// @param delta_hz Frequency adjustment in Hz.
 void kilocw_nudge_lock_frequency(KiloCWEngineHandle* handle, float delta_hz);
 
+/// @brief Sets the narrowband CW filter passband width in Hertz (`50..750 Hz`).
+void kilocw_set_filter_bandwidth_hz(KiloCWEngineHandle* handle, float bw_hz);
+
+/// @brief Returns the active narrowband CW filter passband width in Hertz.
+float kilocw_get_filter_bandwidth_hz(const KiloCWEngineHandle* handle);
+
+/// @brief Snaps the RX lock frequency dead-on to the nearest identifiable CW signal peak relative to the cursor.
+/// @param handle Valid engine handle.
+/// @param out_snapped_hz Optional output pointer receiving the snapped frequency in Hz.
+/// @return `true` if a signal peak was found and locked; `false` otherwise.
+bool kilocw_snap_to_nearest_signal(KiloCWEngineHandle* handle, float* out_snapped_hz);
+
 /// @brief Sets the RX CW decoder SNR squelch threshold in decibels.
 /// @param handle Valid engine handle.
 /// @param snr_db Minimum SNR above noise floor in dB.
@@ -304,7 +320,15 @@ size_t kilocw_get_chat_messages(const KiloCWEngineHandle* handle,
                                 KiloCWChatMessage* out_msgs,
                                 size_t max_msgs);
 
-/// @brief Clears all messages from the ephemeral session chat transcript.
+/// @brief Copies up to `max_msgs` currently visible chat bubbles (excluding messages hidden by viewport-only clear).
+size_t kilocw_get_visible_chat_messages(const KiloCWEngineHandle* handle,
+                                        KiloCWChatMessage* out_msgs,
+                                        size_t max_msgs);
+
+/// @brief Hides all currently visible chat messages from the display while keeping session history in RAM.
+void kilocw_clear_visible_chat(KiloCWEngineHandle* handle);
+
+/// @brief Permanently clears all messages from the ephemeral session chat transcript.
 /// @param handle Valid engine handle.
 void kilocw_clear_chat(KiloCWEngineHandle* handle);
 
@@ -715,11 +739,16 @@ size_t kilocw_get_error_plain_text(const KiloCWEngineHandle* handle, char* out_b
 
 // Pure utilities
 
-/// @brief Derives the standard ADIF amateur radio band string from a frequency string in MHz.
-/// @param freq_mhz Null-terminated frequency string in megahertz (e.g., `"7.030"`).
+/// @brief Derives the standard ADIF amateur radio band string from a frequency string in MHz or kHz.
+/// @param freq_mhz Null-terminated frequency string in MHz (e.g., `"7.030"`) or kHz (e.g., `"7040"`).
 /// @param out_band Destination buffer receiving the null-terminated band string (e.g., `"40m"`).
 /// @param out_size Capacity of `out_band` including null terminator.
 void kilocw_derive_band(const char* freq_mhz, char* out_band, size_t out_size);
+
+/// @brief Validates whether a decoded token matches an ITU amateur radio callsign (including portable `/P`, `/M`, `/QRP`, `/MM`).
+/// @param token Null-terminated token string.
+/// @return `true` if the token is a valid callsign and not a CW ProSign/abbreviation.
+bool kilocw_is_valid_callsign(const char* token);
 
 /// @brief Retrieves the current UTC date (`YYYYMMDD`) and time (`HHMMSS`) formatted for ADIF logging.
 /// @param out_date Destination buffer for null-terminated UTC date (may be `NULL`).

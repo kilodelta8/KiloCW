@@ -64,8 +64,12 @@ void CwDecoder::reset() {
 
     dit_ms_ = 60.0f;  // 20 WPM initial estimate
     recent_marks_.clear();
+    elem_space_ms_ = 60.0f;
+    char_space_ms_ = 180.0f;
+    recent_gaps_.clear();
     current_pattern_.clear();
     word_space_emitted_ = true;
+    last_emitted_was_space_ = true;
     has_emitted_char_ = false;
 }
 
@@ -131,8 +135,8 @@ void CwDecoder::update_adaptive_levels(float env) {
             noise_floor_ = 0.40f * target_noise + 0.60f * noise_floor_;
         } else if (env_ring_count_ >= 40) {
             noise_floor_ = 0.10f * target_noise + 0.90f * noise_floor_;
-        } else if (p95 < target_noise * 2.5f) {
-            // Flat noise distribution during warmup: converge quickly.
+        } else if (p95 < target_noise * 2.5f && (env_ring_count_ >= 12 || target_noise < 0.08f)) {
+            // Flat noise distribution during warmup: converge quickly without latching onto an initial key-down dah.
             noise_floor_ = 0.65f * target_noise + 0.35f * noise_floor_;
         }
 
@@ -197,6 +201,8 @@ void CwDecoder::process_envelope(float magnitude, float broadband_rms) {
             if (was_key_down) {
                 on_mark_complete(finished_duration);
                 quiet_frames_ms_ = 0.0f;
+            } else {
+                on_space_complete(finished_duration);
             }
         }
     } else {
@@ -212,20 +218,26 @@ void CwDecoder::process_envelope(float magnitude, float broadband_rms) {
     if (!debounced_key_down_ && !raw_key_down_) {
         quiet_frames_ms_ += frame_ms_;
 
-        // Emit completed character after inter-character gap (nominal 3*dit; threshold 2.15*dit tolerates hand keying).
-        if (!current_pattern_.empty() && current_state_ms_ >= 2.15f * dit_ms_) {
+        // Emit completed character after inter-character gap (adaptive floor tolerates hand keying).
+        if (!current_pattern_.empty() && current_state_ms_ >= char_space_threshold_ms()) {
             emit_current_pattern();
         }
 
-        // Emit a single word space after inter-word gap (nominal 7*dit; threshold 5.3*dit tolerates slight compression).
-        if (has_emitted_char_ && !word_space_emitted_ && current_state_ms_ >= 5.3f * dit_ms_) {
+        // Emit a single word space only once the gap exceeds both the standard word floor (>= 5.5*dit)
+        // and the adaptive character-space baseline (>= 1.85*char_space_ms), preventing single-letter splits.
+        if (has_emitted_char_ && !word_space_emitted_ && !last_emitted_was_space_ &&
+            current_state_ms_ >= word_space_threshold_ms()) {
             emit_text(" ");
             word_space_emitted_ = true;
+            last_emitted_was_space_ = true;
         }
 
-        // If band has been quiet for > 8 seconds, softly reset mark history for the next operator's speed.
-        if (quiet_frames_ms_ > 8000.0f && !recent_marks_.empty()) {
+        // If band has been quiet for > 8 seconds, softly reset timing history for the next operator's speed.
+        if (quiet_frames_ms_ > 8000.0f && (!recent_marks_.empty() || !recent_gaps_.empty())) {
             recent_marks_.clear();
+            recent_gaps_.clear();
+            elem_space_ms_ = dit_ms_;
+            char_space_ms_ = 3.0f * dit_ms_;
         }
     }
 }
@@ -309,6 +321,8 @@ void CwDecoder::update_wpm_from_marks() {
             // Fast acquisition (alpha=0.75) on startup or >35% WPM shift; smooth tracking (0.25) once locked.
             const float alpha = (recent_marks_.size() <= 6 || rel_diff > 0.35f) ? 0.75f : 0.25f;
             dit_ms_ = std::clamp((1.0f - alpha) * dit_ms_ + alpha * candidate_dit, kMinDitMs, kMaxDitMs);
+            elem_space_ms_ = std::clamp(elem_space_ms_, 0.65f * dit_ms_, 1.60f * dit_ms_);
+            char_space_ms_ = std::clamp(char_space_ms_, 2.40f * dit_ms_, 11.0f * dit_ms_);
         }
     } else if (recent_marks_.size() >= 6) {
         // Uniform marks (e.g. "SSSSS" all-dits or "OOOOO" all-dahs): only re-anchor if far from current dit_ms.
@@ -316,10 +330,110 @@ void CwDecoder::update_wpm_from_marks() {
                     static_cast<float>(recent_marks_.size());
         if (avg < 0.55f * dit_ms_) {
             dit_ms_ = std::clamp(avg, kMinDitMs, kMaxDitMs);
+            elem_space_ms_ = dit_ms_;
+            char_space_ms_ = 3.0f * dit_ms_;
         } else if (avg > 4.5f * dit_ms_) {
             dit_ms_ = std::clamp(avg / 3.0f, kMinDitMs, kMaxDitMs);
+            elem_space_ms_ = dit_ms_;
+            char_space_ms_ = 3.0f * dit_ms_;
         }
     }
+}
+
+/// @brief Adapts intra-character element gap and inter-character space baseline from a finished silence interval.
+/// @param duration_ms Completed key-up silence duration in milliseconds.
+void CwDecoder::on_space_complete(float duration_ms) {
+    if (!has_emitted_char_ && current_pattern_.empty()) {
+        return;
+    }
+    // Ignore sub-noise micro-gaps and multi-second pauses between transmissions.
+    if (duration_ms < 0.40f * dit_ms_ || duration_ms > std::max(3000.0f, 25.0f * dit_ms_)) {
+        return;
+    }
+
+    const float char_thresh = char_space_threshold_ms();
+    if (duration_ms < char_thresh) {
+        // Intra-character element gap (nominally 1.0 * dit).
+        elem_space_ms_ = std::clamp(0.80f * elem_space_ms_ + 0.20f * duration_ms,
+                                    0.65f * dit_ms_, 1.60f * dit_ms_);
+        return;
+    }
+
+    // Non-element silence gap: record in rolling gap history and separate inter-character vs inter-word clusters.
+    recent_gaps_.push_back(duration_ms);
+    if (recent_gaps_.size() > kMaxGapHistory) {
+        recent_gaps_.pop_front();
+    }
+
+    if (recent_gaps_.size() == 1) {
+        if (duration_ms <= 9.5f * dit_ms_) {
+            char_space_ms_ = std::clamp(0.55f * char_space_ms_ + 0.45f * duration_ms,
+                                        2.40f * dit_ms_, 11.0f * dit_ms_);
+        }
+        return;
+    }
+
+    std::vector<float> sorted(recent_gaps_.begin(), recent_gaps_.end());
+    std::sort(sorted.begin(), sorted.end());
+    const float g_min = sorted.front();
+    const float g_max = sorted.back();
+    const float g_med = sorted[sorted.size() / 2];
+
+    if (g_min > 0.0f && (g_max / g_min) >= 1.65f) {
+        // 1D 2-means separates inter-character gaps (lower cluster) from inter-word gaps (upper cluster).
+        float split = std::sqrt(g_min * g_max);
+        float short_mean = g_min;
+        float long_mean = g_max;
+        for (int iter = 0; iter < 4; ++iter) {
+            float s_sum = 0.0f, l_sum = 0.0f;
+            int s_cnt = 0, l_cnt = 0;
+            for (float g : recent_gaps_) {
+                if (g < split) {
+                    s_sum += g;
+                    ++s_cnt;
+                } else {
+                    l_sum += g;
+                    ++l_cnt;
+                }
+            }
+            if (s_cnt == 0 || l_cnt == 0) {
+                break;
+            }
+            short_mean = s_sum / static_cast<float>(s_cnt);
+            long_mean = l_sum / static_cast<float>(l_cnt);
+            split = 0.5f * (short_mean + long_mean);
+        }
+        const float gap_ratio = long_mean / std::max(short_mean, 1.0f);
+        if (gap_ratio >= 1.60f && gap_ratio <= 4.50f) {
+            const float target = std::clamp(short_mean, 2.40f * dit_ms_, 11.0f * dit_ms_);
+            const float alpha = (recent_gaps_.size() <= 6) ? 0.55f : 0.25f;
+            char_space_ms_ = std::clamp((1.0f - alpha) * char_space_ms_ + alpha * target,
+                                        2.40f * dit_ms_, 11.0f * dit_ms_);
+        }
+    } else if (sorted.size() >= 2 && g_med <= 11.0f * dit_ms_) {
+        // Tight single cluster before a word break arrives (common on Farnsworth or wide hand keying):
+        // track the inter-character gap directly so letters within the first word stay fused together.
+        const float target = std::clamp(g_med, 2.40f * dit_ms_, 11.0f * dit_ms_);
+        const float alpha = (recent_gaps_.size() <= 6) ? 0.55f : 0.25f;
+        char_space_ms_ = std::clamp((1.0f - alpha) * char_space_ms_ + alpha * target,
+                                    2.40f * dit_ms_, 11.0f * dit_ms_);
+    }
+}
+
+/// @brief Computes the adaptive inter-character silence boundary in milliseconds.
+float CwDecoder::char_space_threshold_ms() const noexcept {
+    // Keep boundary cleanly between intra-character element spacing (~1*dit) and inter-character spacing (~3*dit).
+    return std::clamp(std::max(2.15f * dit_ms_, 1.65f * elem_space_ms_),
+                      1.95f * dit_ms_, 2.65f * dit_ms_);
+}
+
+/// @brief Computes the adaptive word-space silence threshold in milliseconds.
+float CwDecoder::word_space_threshold_ms() const noexcept {
+    // Require both the standard word-space floor (>= 5.5*dit) and adaptive character-space clearance (>= 1.85*char_space_ms).
+    const float floor_ms = 5.5f * dit_ms_;
+    const float adaptive_ms = 1.85f * char_space_ms_;
+    const float upper_cap_ms = std::max(14.0f * dit_ms_, 2.15f * char_space_ms_);
+    return std::clamp(std::max(floor_ms, adaptive_ms), floor_ms, std::min(upper_cap_ms, 2600.0f));
 }
 
 /// @brief Decodes and emits the accumulated dit/dah sequence via MorseTable, then clears the pattern buffer.
@@ -331,6 +445,7 @@ void CwDecoder::emit_current_pattern() {
     current_pattern_.clear();
     if (!decoded.empty()) {
         has_emitted_char_ = true;
+        last_emitted_was_space_ = false;
         emit_text(decoded);
     }
 }

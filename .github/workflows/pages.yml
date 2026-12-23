@@ -1,6 +1,6 @@
 #---------------------------------------------
 # @file: .github/workflows/pages.yml
-# @author: John S. Durham (KD8UFZ)
+# @author: John Durham (KD8UFZ)
 # @date: 2026-12-10
 # @description: GitHub Actions workflow building Doxygen API documentation and deploying the KiloCW landing site and API reference to GitHub Pages.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later

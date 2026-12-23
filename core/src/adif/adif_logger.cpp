@@ -129,8 +129,8 @@ std::string AdifLogger::derive_band_from_freq_mhz(double f) {
     return "";
 }
 
-/// @brief Parses a frequency string in MHz and derives the corresponding ADIF band name.
-/// @param freq_mhz_str Textual frequency in MHz (e.g. `"14.035"`).
+/// @brief Parses a frequency string in MHz or kHz and derives the corresponding ADIF band name.
+/// @param freq_mhz_str Textual frequency in MHz (e.g. `"14.035"`) or kHz (e.g. `"7040"` -> `"7.040 MHz"`).
 /// @return ADIF band designator, or empty string if the input is blank, non-numeric, or out of band.
 std::string AdifLogger::derive_band_from_freq_str(const std::string& freq_mhz_str) {
     const std::string cleaned = trim(freq_mhz_str);
@@ -143,7 +143,12 @@ std::string AdifLogger::derive_band_from_freq_str(const std::string& freq_mhz_st
         if (pos == 0) {
             return "";
         }
-        return derive_band_from_freq_mhz(val);
+        std::string band = derive_band_from_freq_mhz(val);
+        if (band.empty() && val >= 1000.0) {
+            // Support direct kHz entry (e.g. 7040 -> 7.040 MHz, 144050 -> 144.050 MHz, 432050 -> 432.050 MHz).
+            band = derive_band_from_freq_mhz(val / 1000.0);
+        }
+        return band;
     } catch (...) {
         return "";
     }
@@ -226,6 +231,8 @@ std::string AdifLogger::format_record(const QsoRecord& rec) {
     push("RST_SENT", rec.rst_sent.empty() ? "599" : rec.rst_sent);
     push("RST_RCVD", rec.rst_rcvd.empty() ? "599" : rec.rst_rcvd);
     push("CONTEST_ID", to_upper(rec.contest_id));
+    push("NAME", rec.name);
+    push("QTH", rec.qth);
     push("STATION_CALLSIGN", to_upper(rec.station_callsign));
     push("OPERATOR", rec.operator_name);
     push("MY_GRIDSQUARE", to_upper(rec.my_gridsquare));
@@ -323,6 +330,8 @@ std::vector<QsoRecord> AdifLogger::parse_adif_content(const std::string& content
         else if (tag == "RST_SENT") current.rst_sent = val;
         else if (tag == "RST_RCVD") current.rst_rcvd = val;
         else if (tag == "CONTEST_ID") current.contest_id = val;
+        else if (tag == "NAME") current.name = val;
+        else if (tag == "QTH") current.qth = val;
         else if (tag == "STATION_CALLSIGN") current.station_callsign = val;
         else if (tag == "OPERATOR") current.operator_name = val;
         else if (tag == "MY_GRIDSQUARE") current.my_gridsquare = val;
@@ -485,6 +494,8 @@ bool AdifLogger::log_qso(QsoRecord record) {
         record.rst_rcvd = "599";
     }
     record.contest_id = to_upper(sanitize_adif_value(record.contest_id));
+    record.name = sanitize_adif_value(record.name);
+    record.qth = sanitize_adif_value(record.qth);
     record.comment = sanitize_adif_value(record.comment);
 
     // Fill omitted station metadata from the active StationProfile.

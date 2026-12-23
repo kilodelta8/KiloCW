@@ -159,6 +159,14 @@ void ChatTranscript::begin_tx_turn() {
     force_new_tx_bubble_ = true;
 }
 
+/// @brief Closes the active RX turn so subsequent decoded RX text opens a fresh bubble (e.g., after tuning or SNAP).
+void ChatTranscript::begin_new_rx_turn() {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!messages_.empty() && messages_.back().direction == ChatDirection::Rx) {
+        rx_turn_closed_ = true;
+    }
+}
+
 /// @brief Appends a single transmitted CW character to the transcript as it is keyed on the air.
 /// @param ch Transmitted ASCII character reported by the TX keyer callback.
 /// @param freq_mhz Active operating frequency string in MHz for newly opened TX bubbles.
@@ -236,11 +244,18 @@ std::string ChatTranscript::format_active_qso_notes() const {
     return oss.str();
 }
 
-/// @brief Clears all chat bubbles and resets QSO boundary and pause-tracking state.
+/// @brief Hides all currently visible messages from the viewport without wiping in-memory session history.
+void ChatTranscript::hide_visible_messages() {
+    std::lock_guard<std::mutex> lock(mu_);
+    visible_start_id_ = next_id_;
+}
+
+/// @brief Clears all chat bubbles and resets QSO boundary, viewport filter, and turn-tracking state.
 void ChatTranscript::clear() {
     std::lock_guard<std::mutex> lock(mu_);
     messages_.clear();
     qso_start_index_ = 0;
+    visible_start_id_ = 0;
     force_new_tx_bubble_ = false;
     rx_turn_closed_ = false;
 }
@@ -250,6 +265,167 @@ void ChatTranscript::clear() {
 std::vector<ChatMessage> ChatTranscript::snapshot() const {
     std::lock_guard<std::mutex> lock(mu_);
     return messages_;
+}
+
+/// @brief Returns only messages with `id >= visible_start_id_` for the live chat viewport.
+std::vector<ChatMessage> ChatTranscript::visible_snapshot() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (visible_start_id_ == 0) {
+        return messages_;
+    }
+    std::vector<ChatMessage> out;
+    out.reserve(messages_.size());
+    for (const auto& m : messages_) {
+        if (m.id >= visible_start_id_) {
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
+/// @brief Validates whether a decoded token matches an ITU amateur radio callsign (including portable modifiers).
+bool ChatTranscript::is_valid_callsign(const std::string& raw_token) {
+    // Strip surrounding punctuation/brackets and normalize to uppercase ASCII.
+    size_t s = 0;
+    size_t e = raw_token.size();
+    auto is_trim = [](char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
+               c == '<' || c == '>' || c == '[' || c == ']' ||
+               c == '(' || c == ')' || c == '.' || c == ',' ||
+               c == '!' || c == '?' || c == ':' || c == ';';
+    };
+    while (s < e && is_trim(raw_token[s])) ++s;
+    while (e > s && is_trim(raw_token[e - 1])) --e;
+    if (e <= s) {
+        return false;
+    }
+
+    std::string tok;
+    tok.reserve(e - s);
+    for (size_t i = s; i < e; ++i) {
+        const unsigned char uc = static_cast<unsigned char>(raw_token[i]);
+        const char ch = static_cast<char>(std::toupper(uc));
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '/')) {
+            return false;
+        }
+        tok.push_back(ch);
+    }
+
+    if (tok.size() < 3 || tok.size() > 16 || tok.front() == '/' || tok.back() == '/') {
+        return false;
+    }
+
+    // Exclude common CW ProSigns, signal reports, Q-codes, rig models, and operating abbreviations.
+    static constexpr const char* kExcluded[] = {
+        "CQ", "DE", "RST", "5NN", "599", "579", "559", "449", "339", "589", "569",
+        "73", "88", "K", "KN", "AR", "SK", "BK", "BT", "EE", "TU", "TNX", "TKS",
+        "FB", "OM", "YL", "XYL", "QTH", "QSL", "QRZ", "QRM", "QRN", "QSB", "QRP",
+        "QRO", "QRT", "QRV", "QSY", "AGN", "PSE", "SRI", "HR", "UR", "WX", "RIG",
+        "ANT", "PWR", "ES", "HW", "CPI", "CPY", "FER", "TEST", "POTA", "SOTA",
+        "CWT", "SST", "WES", "SKS", "NR", "NAME", "OP", "GE", "GM", "GA", "GN",
+        "GD", "HI", "RR", "RRR", "OK", "CFM", "GL", "CU", "CUL", "B4", "NW",
+        "VY", "HB1B", "IC705", "KX2", "KX3", "FT8", "JS8", "CW", "SSB", "USB",
+        "LSB", "AM", "FM", "RTTY", "PSK31", "DATA"
+    };
+    auto is_excluded = [](const std::string& candidate) -> bool {
+        for (const char* ex : kExcluded) {
+            if (candidate == ex) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (is_excluded(tok)) {
+        return false;
+    }
+
+    // Split on '/' into at most 3 segments (e.g. VE3/W1AW/P, K7RAT/P, G4ABC/QRP).
+    std::vector<std::string> parts;
+    size_t pos = 0;
+    while (pos <= tok.size()) {
+        const size_t slash = tok.find('/', pos);
+        const std::string seg = (slash == std::string::npos) ? tok.substr(pos) : tok.substr(pos, slash - pos);
+        if (seg.empty()) {
+            return false;
+        }
+        parts.push_back(seg);
+        if (slash == std::string::npos) {
+            break;
+        }
+        pos = slash + 1;
+    }
+    if (parts.size() > 3) {
+        return false;
+    }
+
+    // Check ITU base callsign geometry:
+    //   Prefix (1-3 chars containing >=1 letter, e.g. K, W, KD, VE, 2E, 4X, 3DA)
+    //   + Separating digit (1 digit, or 2 digits for special-event prefixes like W100AW)
+    //   + Suffix (1-4 ASCII letters only; rejects grid squares like EM79, bands like 40M, and 5NN).
+    auto is_itu_base = [&](const std::string& base) -> bool {
+        if (base.size() < 3 || base.size() > 8 || is_excluded(base)) {
+            return false;
+        }
+        // Suffix must be 1..4 trailing letters.
+        size_t suf_start = base.size();
+        while (suf_start > 0 && base[suf_start - 1] >= 'A' && base[suf_start - 1] <= 'Z') {
+            --suf_start;
+        }
+        const size_t suf_len = base.size() - suf_start;
+        if (suf_len < 1 || suf_len > 4 || suf_start == 0) {
+            return false;
+        }
+        // Separating digit(s) immediately precede the suffix.
+        size_t dig_start = suf_start;
+        while (dig_start > 0 && base[dig_start - 1] >= '0' && base[dig_start - 1] <= '9') {
+            --dig_start;
+        }
+        const size_t dig_len = suf_start - dig_start;
+        if (dig_len < 1 || dig_len > 2 || dig_start == 0) {
+            return false;
+        }
+        // Prefix is [0 .. dig_start): length 1..3, must contain at least one letter.
+        if (dig_start > 3) {
+            return false;
+        }
+        bool prefix_has_letter = false;
+        for (size_t i = 0; i < dig_start; ++i) {
+            if (base[i] >= 'A' && base[i] <= 'Z') {
+                prefix_has_letter = true;
+            }
+        }
+        if (!prefix_has_letter) {
+            return false;
+        }
+        // 3-char prefixes only exist when the first char is a digit (e.g. 3DA0AQ) or special ITU block.
+        if (dig_start == 3 && !(base[0] >= '0' && base[0] <= '9')) {
+            return false;
+        }
+        return true;
+    };
+
+    auto is_valid_modifier = [](const std::string& mod) -> bool {
+        if (mod.empty() || mod.size() > 4) {
+            return false;
+        }
+        return true;
+    };
+
+    if (parts.size() == 1) {
+        return is_itu_base(parts[0]);
+    }
+    if (parts.size() == 2) {
+        // Either BASE/MOD (K7RAT/P, G4ABC/QRP, W1AW/7) or PREFIX/BASE (VE3/W1AW).
+        if (is_itu_base(parts[0]) && is_valid_modifier(parts[1])) {
+            return true;
+        }
+        if (is_valid_modifier(parts[0]) && is_itu_base(parts[1])) {
+            return true;
+        }
+        return false;
+    }
+    // 3 parts: PREFIX/BASE/MOD (e.g. VE3/W1AW/P).
+    return is_valid_modifier(parts[0]) && is_itu_base(parts[1]) && is_valid_modifier(parts[2]);
 }
 
 /// @brief Returns the number of chat bubbles currently stored in the transcript.

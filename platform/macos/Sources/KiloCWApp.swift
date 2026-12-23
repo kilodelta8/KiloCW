@@ -80,8 +80,8 @@ struct KiloCWApp: App {
 
                 Divider()
 
-                Button("Snap to Sidetone Pitch") {
-                    vm.snapToSidetonePreset()
+                Button("Snap to Nearest Signal") {
+                    vm.snapToNearestSignal()
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
 
@@ -108,6 +108,11 @@ struct KiloCWApp: App {
                 .keyboardShortcut("k", modifiers: [.command, .shift])
 
                 Divider()
+
+                Button("Print QSO Log (All)…") {
+                    vm.printQsoLog(contestId: nil)
+                }
+                .keyboardShortcut("p", modifiers: [.command])
 
                 Button("Export Session Transcript (PDF)…") {
                     vm.exportChatPdf()

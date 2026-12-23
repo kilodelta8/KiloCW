@@ -1,6 +1,6 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/CoreAudioManager.swift
-// @author: John S. Durham
+// @author: John Durham (KD8UFZ)
 // @date: 2026-12-17
 // @description: CoreAudio input/output enumeration, 5-tier source classification, hot-plug listeners, AUHAL RX capture, and tear-down output AVAudioEngine rendering.
 // @andMore: Defaults Monitor Output to built-in speakers over External Headphones when a TRRS splitter is attached.

@@ -185,6 +185,31 @@ void kilocw_nudge_lock_frequency(KiloCWEngineHandle* handle, float delta_hz) {
     }
 }
 
+/// @brief Sets the narrowband CW filter passband width in Hz (`50..750 Hz`).
+void kilocw_set_filter_bandwidth_hz(KiloCWEngineHandle* handle, float bw_hz) {
+    if (handle && handle->engine) {
+        handle->engine->set_filter_bandwidth_hz(bw_hz);
+    }
+}
+
+/// @brief Returns the active narrowband CW filter passband width in Hz.
+float kilocw_get_filter_bandwidth_hz(const KiloCWEngineHandle* handle) {
+    return (handle && handle->engine) ? handle->engine->filter_bandwidth_hz() : 200.0f;
+}
+
+/// @brief Snaps the RX lock pitch dead-on to the nearest identifiable CW signal peak relative to the cursor.
+bool kilocw_snap_to_nearest_signal(KiloCWEngineHandle* handle, float* out_snapped_hz) {
+    if (!handle || !handle->engine) {
+        return false;
+    }
+    float snapped = 0.0f;
+    const bool ok = handle->engine->snap_to_nearest_signal(snapped);
+    if (ok && out_snapped_hz) {
+        *out_snapped_hz = snapped;
+    }
+    return ok;
+}
+
 /// @brief Sets the RX CW decoder squelch SNR threshold in dB.
 /// @param handle Engine handle.
 /// @param snr_db Minimum SNR in dB.
@@ -274,7 +299,36 @@ size_t kilocw_get_chat_messages(const KiloCWEngineHandle* handle,
     return n;
 }
 
-/// @brief Clears the ephemeral session chat transcript and raw RX text buffer.
+/// @brief Copies up to @p max_msgs visible session chat bubbles into a C array.
+size_t kilocw_get_visible_chat_messages(const KiloCWEngineHandle* handle,
+                                        KiloCWChatMessage* out_msgs,
+                                        size_t max_msgs) {
+    if (!handle || !handle->engine || !out_msgs || max_msgs == 0) {
+        return 0;
+    }
+    const auto msgs = handle->engine->visible_chat_snapshot();
+    const size_t n = std::min(msgs.size(), max_msgs);
+    const size_t start = msgs.size() - n;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& src = msgs[start + i];
+        out_msgs[i].id = src.id;
+        out_msgs[i].direction = static_cast<int32_t>(src.direction);
+        copy_str(src.utc_time, out_msgs[i].utc_time, sizeof(out_msgs[i].utc_time));
+        copy_str(src.freq_mhz, out_msgs[i].freq_mhz, sizeof(out_msgs[i].freq_mhz));
+        copy_str(src.band, out_msgs[i].band, sizeof(out_msgs[i].band));
+        copy_str(src.text, out_msgs[i].text, sizeof(out_msgs[i].text));
+    }
+    return n;
+}
+
+/// @brief Clears only the visible chat viewport while keeping underlying session history in RAM.
+void kilocw_clear_visible_chat(KiloCWEngineHandle* handle) {
+    if (handle && handle->engine) {
+        handle->engine->clear_visible_chat();
+    }
+}
+
+/// @brief Permanently clears the ephemeral session chat transcript and raw RX text buffer.
 /// @param handle Engine handle.
 void kilocw_clear_chat(KiloCWEngineHandle* handle) {
     if (handle && handle->engine) {
@@ -771,6 +825,8 @@ bool kilocw_log_qso(KiloCWEngineHandle* handle, const KiloCWQsoRecord* record) {
     rec.rst_sent = safe_str(record->rst_sent);
     rec.rst_rcvd = safe_str(record->rst_rcvd);
     rec.contest_id = safe_str(record->contest_id);
+    rec.name = safe_str(record->name);
+    rec.qth = safe_str(record->qth);
     rec.comment = safe_str(record->comment);
     rec.notes = safe_str(record->notes);
     return handle->engine->log_qso(rec);
@@ -890,6 +946,8 @@ size_t kilocw_get_recent_qsos(const KiloCWEngineHandle* handle,
         copy_str(src.rst_sent, out_records[i].rst_sent, sizeof(out_records[i].rst_sent));
         copy_str(src.rst_rcvd, out_records[i].rst_rcvd, sizeof(out_records[i].rst_rcvd));
         copy_str(src.contest_id, out_records[i].contest_id, sizeof(out_records[i].contest_id));
+        copy_str(src.name, out_records[i].name, sizeof(out_records[i].name));
+        copy_str(src.qth, out_records[i].qth, sizeof(out_records[i].qth));
         copy_str(src.comment, out_records[i].comment, sizeof(out_records[i].comment));
         copy_str(src.notes, out_records[i].notes, sizeof(out_records[i].notes));
     }
@@ -1048,6 +1106,11 @@ size_t kilocw_get_error_plain_text(const KiloCWEngineHandle* handle, char* out_b
 void kilocw_derive_band(const char* freq_mhz, char* out_band, size_t out_size) {
     const std::string band = kilocw::adif::AdifLogger::derive_band_from_freq_str(safe_str(freq_mhz));
     copy_str(band, out_band, out_size);
+}
+
+/// @brief Stateless helper validating whether a decoded token is a valid ITU amateur radio callsign.
+bool kilocw_is_valid_callsign(const char* token) {
+    return kilocw::chat::ChatTranscript::is_valid_callsign(safe_str(token));
 }
 
 /// @brief Stateless helper writing the current UTC date (`YYYYMMDD`) and time (`HHMMSS`) into caller buffers.

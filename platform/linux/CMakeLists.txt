@@ -1,6 +1,6 @@
 #---------------------------------------------
 # @file: platform/linux/CMakeLists.txt
-# @author: John S. Durham
+# @author: John Durham (KD8UFZ)
 # @date: 2026-12-17
 # @description: CMake build configuration for the Linux native KiloCW executable with required GTK4 GUI, ALSA, PulseAudio, and POSIX serial HAL.
 # @andMore: Fails configure when KILOCW_BUILD_LINUX_GUI=ON and gtk4 is missing so CI never emits a headless CLI .deb.

@@ -100,6 +100,19 @@ public:
     /// @param delta_hz Frequency offset in Hz (positive or negative).
     void nudge_lock_frequency(float delta_hz);
 
+    /// @brief Sets the narrowband CW filter passband width in Hertz (`50..750 Hz`).
+    /// @param bw_hz Filter passband width in Hz.
+    void set_filter_bandwidth_hz(float bw_hz);
+
+    /// @brief Returns the active narrowband CW filter passband width in Hertz.
+    float filter_bandwidth_hz() const;
+
+    /// @brief Locates the nearest identifiable CW signal peak above noise relative to the current cursor
+    ///        and tunes the lock frequency dead-on to that signal peak.
+    /// @param out_snapped_hz Receives the locked signal frequency in Hz if a peak was detected.
+    /// @return `true` if a signal peak was found and locked; `false` otherwise.
+    bool snap_to_nearest_signal(float& out_snapped_hz);
+
     /// @brief Sets the RX CW decoder SNR squelch threshold in decibels.
     /// @param snr_db Minimum SNR above noise floor in dB.
     void set_squelch_db(float snr_db);
@@ -130,7 +143,13 @@ public:
     /// @return Vector of `ChatMessage` entries.
     std::vector<ChatMessage> chat_snapshot() const;
 
-    /// @brief Wipes all messages from the ephemeral session chat transcript.
+    /// @brief Returns only the currently visible chat bubbles (excluding messages hidden by viewport-only clear).
+    std::vector<ChatMessage> visible_chat_snapshot() const;
+
+    /// @brief Hides all currently visible chat messages from the display without deleting session history.
+    void clear_visible_chat();
+
+    /// @brief Wipes all messages from the ephemeral session chat transcript (both visible and underlying session history).
     void clear_chat();
 
     /// @brief Formats the chat transcript accumulated since the last logged QSO for ADIF 3.1.4 `<NOTES>`.
@@ -497,6 +516,8 @@ private:
     std::string operating_freq_mhz_ = "7.030";
     /// @brief Amateur band derived from `operating_freq_mhz_` (default `"40m"`).
     std::string operating_band_ = "40m";
+    /// @brief Audio pitch anchored when the active RX bubble began (used to detect significant retunes).
+    float last_bubble_freq_hz_ = kDefaultSidetoneHz;
 
     /// @brief Ephemeral RAM-only session RX/TX chat transcript buffer.
     chat::ChatTranscript chat_transcript_;

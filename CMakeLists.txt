@@ -1,6 +1,6 @@
 #---------------------------------------------
 # @file: CMakeLists.txt
-# @author: John S. Durham
+# @author: John Durham (KD8UFZ)
 # @date: 2026-12-17
 # @description: Root CMake build configuration for KiloCW core library, unit tests, and native platform targets.
 # @andMore: Exposes KILOCW_BUILD_LINUX_GUI to require GTK4 on Linux desktop builds.
@@ -16,7 +16,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
 endif()
 
-project(KiloCW VERSION 1.0.0 LANGUAGES C CXX)
+project(KiloCW VERSION 1.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

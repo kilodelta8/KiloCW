@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="TESTING.md">
-    <img src="https://img.shields.io/badge/Alpha%20Testing-v1.0.0--Alpha-b8422a?style=for-the-badge&amp;labelColor=000000" alt="Alpha Testing Guide" />
+    <img src="https://img.shields.io/badge/Alpha%20Testing-v1.1.1--Alpha-b8422a?style=for-the-badge&amp;labelColor=000000" alt="Alpha Testing Guide" />
   </a>
   <a href="https://kilodelta8.github.io/OrdnanceOS/">
     <img src="https://img.shields.io/badge/OrdnanceOS-Ecosystem-556B2F?style=for-the-badge&amp;labelColor=000000" alt="OrdnanceOS Ecosystem" />
@@ -27,9 +27,18 @@
   </a>
 </p>
 
-> **Alpha Testing (`v1.0.0-Alpha`):** See **[TESTING.md](TESTING.md)** for the full end-to-end test guide and **[Master Testing Document](docs/KiloCW-v1.0.0-Alpha-Master-Testing-Document.docx)**, or file bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`.
+> **Alpha Testing (`v1.1.1-Alpha`):** **macOS** is **Ready for Consumer / Alpha Testing**! See **[TESTING.md](TESTING.md)** for the full end-to-end test guide and **[Master Testing Document](docs/KiloCW-v1.0.0-Alpha-Master-Testing-Document.docx)**, or file bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`.
 
-**KiloCW** is a fast, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and ADIF 3.1.4 QSO logger. All DSP and protocol logic lives in a zero-dependency **C++20 core (`libkilocw_core`)** with native UIs for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, **Windows 10/11 (Win32 + Direct2D/Direct3D11 + WASAPI)**, and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
+## Platform Readiness
+
+| Platform | Status | Notes |
+|---|---|---|
+| **macOS (Apple Silicon & Intel, macOS 13+)** | **Ready for Consumer / Alpha Testing** | Native SwiftUI + integrated-GPU Metal waterfall + CoreAudio AUHAL |
+| **Windows 10/11 (x64)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Native Win32 + Direct2D + WASAPI build under active internal development |
+| **Linux (Ubuntu / Debian / OrdnanceOS)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Native GTK4 + ALSA/PulseAudio build under active internal development |
+| **Raspberry Pi (ARM64)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Planned portable ARM64 field build |
+
+**KiloCW** is a fast, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and ADIF 3.1.4 QSO logger. All DSP and protocol logic lives in a zero-dependency **C++20 core (`libkilocw_core`)** with native UIs for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, and in-progress builds for **Windows 10/11** and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
 
 ![KiloCW Main Workspace](assets/MainScreen_TestActivity001.png)
 
@@ -62,7 +71,7 @@ The interactive menu lets you choose **`[1]` Install / Update KiloCW Desktop App
 
 ---
 
-### Linux (Ubuntu / Debian / OrdnanceOS)
+### Linux (Ubuntu / Debian / OrdnanceOS) — *Coming Soon (Not Ready for Consumer Testing Yet)*
 
 #### Option A: Prebuilt `.deb` or `.tar.gz` (GitHub Releases)
 Download the latest Linux package from [GitHub Releases](https://github.com/kilodelta8/KiloCW/releases):
@@ -92,7 +101,7 @@ This installs minimal build and audio dependencies (`build-essential`, `cmake`, 
 
 ---
 
-### Windows 10/11 (x64 & ARM64)
+### Windows 10/11 (x64 & ARM64) — *Coming Soon (Not Ready for Consumer Testing Yet)*
 
 #### Option A: Prebuilt Portable `.zip` (GitHub Releases)
 1. Download **`KiloCW-vX.Y.Z-windows-x64.zip`** from [GitHub Releases](https://github.com/kilodelta8/KiloCW/releases).
@@ -136,17 +145,20 @@ KiloCW uses a dark, high-contrast **3-Pane Workspace** laid out for dim shack, m
 1. **Top Audio & Keyer Bar + Interactive Waterfall (`200–1,200 Hz`):**
    - **Zero-Click 5-Tier Audio Auto-Start:** Automatically activates the highest-priority input on launch and hot-plug (`P1 KiloCW Hub` → `P2 Rig Interface` → `P3 USB Audio` → `P4 3.5mm Line-In` → `P5 Built-In Mic`).
    - **Live Speaker Monitor:** Low-latency RX audio pass-through to your speakers/headphones with a volume slider, automatic mute during active TX, and acoustic-feedback-safe default OFF for built-in laptop microphones.
-   - **Click-to-Lock & Fine Tuning:** Click or drag anywhere on the `200–1,200 Hz` GPU waterfall to lock the narrowband Goertzel/biquad detector, snap to presets (`200–750 Hz`), or nudge `±5 Hz` via mouse wheel or `←` / `→` keys.
+   - **Click-to-Lock, Bandwidth Cursor & Nearest-Signal `SNAP`:** Click or drag anywhere on the `200–1,200 Hz` GPU waterfall to lock the narrowband Goertzel/biquad detector, select filter bandwidth (`200–750 Hz`) to dynamically resize both the waterfall passband bracket and DSP filter width, click **`SNAP`** to jump dead-on to the nearest identifiable CW signal peak above noise, or nudge `±5 Hz` via mouse wheel or `←` / `→` keys.
+   - **Contest Mode:** Toggle **`CONTEST`** in the top bar to select from 15 common CW contests (`POTA`, `SOTA`, `SKCC WES`, `CWT`, `ARRL Field Day`, `CQ WW CW`, `Ohio QSO Party`, and more) or enter a custom contest ID that persists across consecutive QSOs.
    - **Built-In Offline Test Signal:** Click **Test Signal** to inject realistic noisy CW (`CQ CQ DE KD8UFZ K`) directly into the DSP pipeline without a radio attached.
-2. **Bottom-Left Chat-Room RX/TX Stream & Inline TX Bar (`Cmd+I` / `Ctrl+I`):**
-   - Adaptive **5–45 WPM** decoder with real-time WPM, SNR, squelch, and click-to-capture callsigns/RST/notes.
-   - Press **`Cmd+I` / `Ctrl+I`** (when a supported USB keyer or Simulated Keyer is active) to slide open the inline horizontal TX bar docked at the bottom of the chat pane. Toggle **`SAIT` ("Send As I Text")** for live character-by-character keying, or queue lines sequentially with **`Enter`**.
-   - **Dual-Stage `Esc`:** First press closes the TX bar (letting active FIFO TX finish cleanly); pressing `Esc` while the TX bar is closed immediately aborts TX and sends `0x18` hardware flush.
-   - Export ephemeral RAM-only session transcripts to **PDF / Print** anytime.
+2. **Bottom-Left Chat-Room RX/TX Stream & Permanent Bottom TX Bar (`Cmd+I` / `Ctrl+I`):**
+   - Adaptive **5–45 WPM** word-cohesion decoder handling machine CW, Farnsworth spacing, and straight-key jitter without single-letter fragmentation.
+   - **Single-click** any recognized ITU callsign in the chat stream to populate the QSO logger immediately; right-click any token for Callsign / RST / Notes.
+   - **Left-click `Clear`** hides only the visible chat display while keeping session history intact in RAM; **Right-click `Clear`** opens **"Delete All Chat Messages"** to wipe both visible and session memory. Configure optional auto-clear on QSO logged or new signal lock in **Settings**.
+   - **Permanent Bottom TX Bar:** Always visible (grayed out when no USB keyer is connected; unlocked automatically on keyer attach or Simulated Keyer). Toggle **`SAIT` ("Send As I Text")** for live character-by-character keying, or queue lines sequentially with **`Enter`**.
+   - Export ephemeral RAM-only session transcripts to **PDF** anytime.
 3. **Collapsible Right-Hand QSL & ADIF 3.1.4 Logger (`Cmd+L` / `Ctrl+L`):**
-   - Auto-populated UTC date/time, sticky frequency with automatic band derivation, and automatic `<NOTES>` chat transcript embedding.
-   - Persistent ADIF 3.1.4 logbook stored at `~/Documents/KiloCW/kilocw_log.adi` (macOS/Linux) or `%USERPROFILE%\Documents\KiloCW\kilocw_log.adi` (Windows) with automatic `.bak` self-healing recovery.
-   - Date & Contest grouped QSO list with **All**, **Contest**, and **Date-Range** ADIF 3.1.4 export.
+   - Interactive **Band** square (`160m`–`70cm`, auto-filling standard CW frequencies; supports manual MHz or kHz input with `OOB` detection) and interactive **Mode** square (`CW`, `SSB`, `USB`, `LSB`, `AM`, `FM`, `FT8`, `JS8`, `RTTY`, `PSK31`, `DATA`).
+   - Separate **`NAME`**, **`QTH`**, and **`NOTES`** fields with full `Enter`-key progression (`Freq` → `Callsign` → `RST Rcvd` → `RST Sent` → `Name` → `QTH` → `Notes` → commit QSO & refocus `Callsign`) plus automatic `<NOTES>` chat transcript embedding.
+   - Persistent ADIF 3.1.4 logbook stored at `~/Documents/KiloCW/kilocw_log.adi` with automatic `.bak` self-healing recovery.
+   - Date & Contest grouping + Contest filter dropdown, **Print Log** (`ALL` or `CONTEST` via native macOS Print), and **All / Contest / Date-Range** ADIF 3.1.4 export.
 
 ---
 
@@ -158,7 +170,8 @@ KiloCW uses a dark, high-contrast **3-Pane Workspace** laid out for dim shack, m
 | `Cmd+L` / `Ctrl+L` | Show / hide right-hand QSL & ADIF 3.1.4 logger pane |
 | `Esc` | Stage 1: hide TX bar (FIFO finishes) · Stage 2: instant TX abort (`0x18`) |
 | `←` / `→` (or Mouse Scroll on Waterfall) | Fine-tune lock frequency `±5 Hz` across `200–1,200 Hz` |
-| `Cmd+Shift+S` | Snap lock reticle to selected Sidetone Pitch preset (`200–750 Hz`) |
+| `Cmd+Shift+S` | Snap waterfall center line to nearest identifiable CW signal peak |
+| `Cmd+P` | Print QSO Logbook (All QSOs) |
 | `Cmd+Shift+T` | Toggle built-in CW Test Signal (`CQ CQ DE KD8UFZ K`) |
 | `Cmd+Shift+K` | Toggle offline Simulated KiloCW Keyer |
 | `Cmd+E` | Export ADIF 3.1.4 logbook |

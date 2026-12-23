@@ -1,26 +1,71 @@
 //---------------------------------------------
 // @file: platform/macos/Sources/AudioBarView.swift
-// @author: John S. Durham
-// @date: 2026-12-17
-// @description: Top toolbar for CoreAudio input and Monitor Output routing, speaker monitor toggle/volume, test tone, fixed-shape pitch snap, keyer popover, and pane toggles.
-// @andMore: Includes independent Monitor Output picker defaulting to built-in speakers.
+// @author: John Durham (KD8UFZ)
+// @date: 2026-12-23
+// @description: Top toolbar for CoreAudio input and Monitor Output routing, speaker monitor toggle/volume, test tone, filter bandwidth cursor control, nearest-signal SNAP, Contest Mode, keyer popover, and pane toggles.
+// @andMore: Isolates 15 Hz RX/TX LED and monitor TX-mute badges into leaf views so toolbar controls never rebuild on telemetry ticks.
 // @license: SPDX-License-Identifier: GPL-3.0-or-later
 //---------------------------------------------
 
 import SwiftUI
 
+/// @brief Isolated 15 Hz RX/TX carrier LED leaf view preventing top-bar rebuilds on telemetry ticks.
+private struct AudioBarStatusLed: View {
+    @ObservedObject var telemetry: TelemetryViewModel
+
+    var body: some View {
+        Circle()
+            .fill(telemetry.isTxKeyDown ? Color.red : (telemetry.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14)))
+            .frame(width: 8, height: 8)
+    }
+}
+
+/// @brief Isolated speaker monitor toggle button observing only `TelemetryViewModel.isSpeakerMonitorTxMuted`.
+private struct AudioBarMonitorButton: View {
+    @ObservedObject var telemetry: TelemetryViewModel
+    let isMonitorOn: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 3) {
+                Image(systemName: telemetry.isSpeakerMonitorTxMuted
+                      ? "speaker.slash.fill"
+                      : (isMonitorOn ? "speaker.wave.2.fill" : "speaker.slash"))
+                    .font(.system(size: 9.5, weight: .bold))
+                Text(telemetry.isSpeakerMonitorTxMuted
+                     ? "TX MUTE"
+                     : (isMonitorOn ? "Mon ON" : "Mon OFF"))
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            }
+            .foregroundColor(telemetry.isSpeakerMonitorTxMuted
+                             ? .black
+                             : (isMonitorOn ? Color.black : Color(white: 0.68)))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(telemetry.isSpeakerMonitorTxMuted
+                        ? Color.orange
+                        : (isMonitorOn ? Color.cyan : Color.white.opacity(0.08)))
+            .cornerRadius(4)
+        }
+        .buttonStyle(.plain)
+        .help("Live incoming RX audio pass-through to Mac speakers (auto-mutes during active TX; defaults OFF on internal laptop mic)")
+    }
+}
+
 /// @brief Top audio bar: RX/TX LED, input classification badge, CoreAudio device picker,
-///        speaker monitor pass-through, test tone, 200-750 Hz pitch snap, keyer popover, and pane toggles.
+///        speaker monitor pass-through, test tone, 200-750 Hz filter bandwidth + nearest-signal SNAP,
+///        Contest Mode selector, keyer popover, and pane toggles.
 struct AudioBarView: View {
     // MARK: - ViewModel & Popover State
 
-    /// @brief Shared ViewModel supplying audio state, device lists, and keyer status.
+    /// @brief Shared ViewModel supplying audio state, device lists, contest mode, and keyer status.
     @ObservedObject var vm: EngineViewModel
     /// @brief Controls the hardware keyer & serial port popover.
     @State private var showKeyerPopover = false
 
-    /// @brief Sidetone pitch presets (Hz) for the pitch snap picker.
-    private let sidetonePresets: [Float] = [200, 300, 400, 500, 600, 650, 700, 750]
+    /// @brief Filter passband width presets (Hz) synced to DSP bandpass and waterfall cursor width.
+    private let bandwidthPresets: [Float] = [200, 300, 400, 500, 600, 650, 700, 750]
 
     // MARK: - Derived Styling Helpers
 
@@ -41,9 +86,7 @@ struct AudioBarView: View {
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 5) {
-                Circle()
-                    .fill(vm.isTxKeyDown ? Color.red : (vm.isRxKeyDown ? Color.green : Color(red: 1.0, green: 0.72, blue: 0.14)))
-                    .frame(width: 8, height: 8)
+                AudioBarStatusLed(telemetry: vm.telemetry)
                 Text("KiloCW")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
@@ -96,29 +139,11 @@ struct AudioBarView: View {
             .buttonStyle(.plain)
 
             HStack(spacing: 5) {
-                Button(action: { vm.toggleSpeakerMonitor() }) {
-                    HStack(spacing: 3) {
-                        Image(systemName: vm.isSpeakerMonitorTxMuted
-                              ? "speaker.slash.fill"
-                              : (vm.isSpeakerMonitorOn ? "speaker.wave.2.fill" : "speaker.slash"))
-                            .font(.system(size: 9.5, weight: .bold))
-                        Text(vm.isSpeakerMonitorTxMuted
-                             ? "TX MUTE"
-                             : (vm.isSpeakerMonitorOn ? "Mon ON" : "Mon OFF"))
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    }
-                    .foregroundColor(vm.isSpeakerMonitorTxMuted
-                                     ? .black
-                                     : (vm.isSpeakerMonitorOn ? Color.black : Color(white: 0.68)))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(vm.isSpeakerMonitorTxMuted
-                                ? Color.orange
-                                : (vm.isSpeakerMonitorOn ? Color.cyan : Color.white.opacity(0.08)))
-                    .cornerRadius(4)
-                }
-                .buttonStyle(.plain)
-                .help("Live incoming RX audio pass-through to Mac speakers (auto-mutes during active TX; defaults OFF on internal laptop mic)")
+                AudioBarMonitorButton(
+                    telemetry: vm.telemetry,
+                    isMonitorOn: vm.isSpeakerMonitorOn,
+                    onToggle: { vm.toggleSpeakerMonitor() }
+                )
 
                 Picker("", selection: Binding(
                     get: { vm.selectedOutputDeviceID },
@@ -133,7 +158,7 @@ struct AudioBarView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 132)
+                .frame(maxWidth: 124)
                 .controlSize(.small)
                 .help("Monitor Output Device (defaults to built-in speakers instead of External Headphones when a TRRS splitter is connected)")
 
@@ -144,69 +169,54 @@ struct AudioBarView: View {
                     ),
                     in: 0.0...1.0
                 )
-                .frame(width: 54)
+                .frame(width: 48)
                 .controlSize(.mini)
                 .disabled(!vm.isSpeakerMonitorOn)
                 .help("Speaker Monitor pass-through volume (\(Int(vm.speakerMonitorVolume * 100))%)")
             }
 
-            // Vertical incoming audio meter lives docked to the right of the waterfall.
-            HStack(spacing: 3) {
-                Button(action: { vm.toggleTestSignal() }) {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(vm.isTestSignalOn ? Color(red: 0.15, green: 0.85, blue: 0.95) : Color(white: 0.4))
-                            .frame(width: 6, height: 6)
-                        Text("Test \(Int(vm.testSignalFreqHz))Hz")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    }
-                    .foregroundColor(vm.isTestSignalOn ? Color(red: 0.65, green: 0.95, blue: 1.0) : Color(white: 0.68))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(vm.isTestSignalOn ? Color(red: 0.08, green: 0.25, blue: 0.34) : Color.white.opacity(0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .stroke(vm.isTestSignalOn ? Color.cyan.opacity(0.6) : Color.white.opacity(0.08), lineWidth: 1)
-                    )
-                    .cornerRadius(4)
+            Button(action: { vm.toggleTestSignal() }) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(vm.isTestSignalOn ? Color(red: 0.15, green: 0.85, blue: 0.95) : Color(white: 0.4))
+                        .frame(width: 6, height: 6)
+                    Text("Test \(Int(vm.testSignalFreqHz))Hz")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
                 }
-                .buttonStyle(.plain)
-                .help("Toggle simulated CW test signal (CQ CQ DE KD8UFZ K)")
-
-                Button(action: {
-                    let nextHz: Float = (vm.testSignalFreqHz < 400.0) ? 700.0 : 200.0
-                    vm.configureTestSignalPitch(nextHz)
-                    vm.snapToSidetonePreset(nextHz)
-                }) {
-                    Text(vm.testSignalFreqHz < 400.0 ? "→700" : "→200")
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Color(white: 0.62))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.05))
-                        .cornerRadius(3)
-                }
-                .buttonStyle(.plain)
-                .help("Flip Test Signal & lock reticle between 200 Hz and 700 Hz")
+                .foregroundColor(vm.isTestSignalOn ? Color(red: 0.65, green: 0.95, blue: 1.0) : Color(white: 0.68))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(vm.isTestSignalOn ? Color(red: 0.08, green: 0.25, blue: 0.34) : Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(vm.isTestSignalOn ? Color.cyan.opacity(0.6) : Color.white.opacity(0.08), lineWidth: 1)
+                )
+                .cornerRadius(4)
             }
+            .buttonStyle(.plain)
+            .help("Toggle simulated CW test signal (CQ CQ DE KD8UFZ K)")
 
             Divider().frame(height: 18)
 
             HStack(spacing: 4) {
-                Text("PITCH")
+                Text("BW")
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .foregroundColor(Color(white: 0.52))
 
-                Picker("", selection: $vm.sidetonePresetHz) {
-                    ForEach(sidetonePresets, id: \.self) { hz in
+                Picker("", selection: Binding(
+                    get: { vm.filterBandwidthHz },
+                    set: { vm.setFilterBandwidthHz($0) }
+                )) {
+                    ForEach(bandwidthPresets, id: \.self) { hz in
                         Text("\(Int(hz)) Hz").tag(hz)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 74)
+                .frame(width: 72)
                 .controlSize(.small)
+                .help("CW filter & waterfall passband cursor width (200–750 Hz)")
 
-                Button(action: { vm.snapToSidetonePreset() }) {
+                Button(action: { vm.snapToNearestSignal() }) {
                     Text("SNAP")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(.black)
@@ -216,7 +226,58 @@ struct AudioBarView: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help("Snap waterfall reticle & bandpass filter to selected pitch (200–750 Hz)")
+                .help("Snap waterfall center line dead-on to the nearest identifiable CW signal peak")
+            }
+
+            Divider().frame(height: 18)
+
+            HStack(spacing: 4) {
+                Button(action: { vm.isContestModeOn.toggle() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: vm.isContestModeOn ? "trophy.fill" : "trophy")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text("CONTEST")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    }
+                    .foregroundColor(vm.isContestModeOn ? .black : Color(white: 0.70))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(vm.isContestModeOn ? Color(red: 1.0, green: 0.72, blue: 0.14) : Color.white.opacity(0.07))
+                    .cornerRadius(4)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Toggle Contest Mode (persists active Contest ID across logged QSOs)")
+
+                if vm.isContestModeOn {
+                    Picker("", selection: $vm.selectedContestPreset) {
+                        ForEach(EngineViewModel.contestPresets, id: \.self) { preset in
+                            Text(preset).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 118)
+                    .controlSize(.small)
+
+                    if vm.selectedContestPreset == "Manual..." {
+                        TextField("Contest ID", text: Binding(
+                            get: { vm.customContestName },
+                            set: { vm.customContestName = $0.uppercased() }
+                        ))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.35))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .frame(width: 92)
+                        .background(Color.black.opacity(0.55))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color(red: 1.0, green: 0.72, blue: 0.14).opacity(0.55), lineWidth: 1)
+                        )
+                        .cornerRadius(4)
+                    }
+                }
             }
 
             Spacer(minLength: 2)
