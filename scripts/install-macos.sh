@@ -37,6 +37,7 @@ INSTALL_DIR="/Applications"
 RUN_TESTS=1
 BUILD_ONLY=0
 UNIVERSAL=0
+TARGET_ARCH=""
 ACTION=""  # "", "app", "flash", "both"
 
 # @fn usage
@@ -52,6 +53,7 @@ Usage: $(basename "$0") [options]
   --prefix <dir>    Install KiloCW.app into a custom directory
   --build-only      Compile and sign KiloCW.app without copying to Applications (non-interactive)
   --universal       Build a Universal macOS binary (arm64 Apple Silicon + x86_64 Intel)
+  --arch <arch>     Build a single Mach-O slice ("arm64" or "x86_64"; defaults to host arch)
   --skip-tests      Skip running core C++20 unit tests
   -h, --help        Show this help message
 EOF
@@ -87,6 +89,14 @@ while [[ $# -gt 0 ]]; do
         --universal)
             UNIVERSAL=1
             shift
+            ;;
+        --arch)
+            TARGET_ARCH="$2"
+            if [[ "${TARGET_ARCH}" != "arm64" && "${TARGET_ARCH}" != "x86_64" ]]; then
+                echo "Invalid --arch value: ${TARGET_ARCH} (expected arm64 or x86_64)" >&2
+                exit 1
+            fi
+            shift 2
             ;;
         --skip-tests)
             RUN_TESTS=0
@@ -201,8 +211,9 @@ install_desktop_app() {
         brew install "${need_pkgs[@]}"
     fi
 
-    local arch sdk_path module_cache cmake_archs arch_label
-    arch="$(uname -m)"
+    local host_arch arch sdk_path module_cache cmake_archs arch_label
+    host_arch="$(uname -m)"
+    arch="${TARGET_ARCH:-${host_arch}}"
     sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
     module_cache="${BUILD_DIR}/module-cache"
     mkdir -p "${CORE_BUILD_DIR}" "${module_cache}"
@@ -225,8 +236,12 @@ install_desktop_app() {
     cmake --build "${CORE_BUILD_DIR}" --config Release
 
     if [[ ${RUN_TESTS} -eq 1 ]]; then
-        log "Running core DSP, Keyer & ADIF 3.1.4 test suite..."
-        ctest --test-dir "${CORE_BUILD_DIR}" --output-on-failure
+        if [[ ${UNIVERSAL} -eq 1 || "${arch}" == "${host_arch}" ]]; then
+            log "Running core DSP, Keyer & ADIF 3.1.4 test suite..."
+            ctest --test-dir "${CORE_BUILD_DIR}" --output-on-failure
+        else
+            log "Cross-compiling ${arch} on ${host_arch} host — skipping native ctest execution for this slice."
+        fi
     fi
 
     rm -rf "${APP_BUNDLE}"
@@ -306,6 +321,11 @@ install_desktop_app() {
         /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "${APP_BUNDLE}/Contents/Info.plist"
     else
         /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "${APP_BUNDLE}/Contents/Info.plist"
+    fi
+    if /usr/libexec/PlistBuddy -c "Print :NSSupportsAutomaticGraphicsSwitching" "${APP_BUNDLE}/Contents/Info.plist" >/dev/null 2>&1; then
+        /usr/libexec/PlistBuddy -c "Set :NSSupportsAutomaticGraphicsSwitching true" "${APP_BUNDLE}/Contents/Info.plist"
+    else
+        /usr/libexec/PlistBuddy -c "Add :NSSupportsAutomaticGraphicsSwitching bool true" "${APP_BUNDLE}/Contents/Info.plist"
     fi
     cp "${REPO_ROOT}/platform/macos/Shaders/Waterfall.metal" "${APP_BUNDLE}/Contents/Resources/Waterfall.metal"
 

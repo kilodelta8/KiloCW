@@ -332,6 +332,45 @@
       border: 1px solid rgba(242, 169, 59, 0.4);
     }
 
+    .status-pill.experimental {
+      background: rgba(120, 150, 190, 0.14);
+      color: #9ec0e6;
+      border: 1px solid rgba(120, 150, 190, 0.38);
+    }
+
+    .status-card.experimental {
+      border-left: 4px solid #6b8eb8;
+    }
+
+    .download-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 16px;
+      font-size: 0.86rem;
+    }
+
+    .download-table th,
+    .download-table td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .download-table th {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--brass-bright);
+      background: var(--surface-alt);
+    }
+
+    .download-table td code {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+
     .status-card p {
       margin: 0;
       font-size: 0.86rem;
@@ -423,13 +462,13 @@
       </div>
     </section>
 
-    <section class="status-section" aria-label="Platform Readiness">
-      <h2>Platform Readiness Status</h2>
+    <section class="status-section" aria-label="Platform Readiness and Downloads">
+      <h2>Platform Readiness &amp; Download Matrix</h2>
       <div class="status-grid">
         <article class="status-card ready">
-          <h3>macOS (Apple Silicon &amp; Intel)</h3>
+          <h3>macOS Universal (arm64 + x86_64)</h3>
           <span class="status-pill ready">Ready for Consumer / Alpha Testing</span>
-          <p>Native SwiftUI + integrated-GPU Metal waterfall + CoreAudio AUHAL. Download <code>v1.1.1-Alpha</code> from Releases and follow the <a href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Alpha Testing Guide</a>.</p>
+          <p>Native SwiftUI + integrated-GPU Metal waterfall + CoreAudio AUHAL. Download <code>v1.1.1-Alpha</code> from <a href="https://github.com/kilodelta8/KiloCW/releases">Releases</a> and follow the <a href="https://github.com/kilodelta8/KiloCW/blob/main/TESTING.md">Alpha Testing Guide</a>.</p>
         </article>
         <article class="status-card coming-soon">
           <h3>Windows 10/11 (x64)</h3>
@@ -439,7 +478,7 @@
         <article class="status-card coming-soon">
           <h3>Linux (Ubuntu / Debian / OrdnanceOS)</h3>
           <span class="status-pill coming-soon">Coming Soon &mdash; Not Ready for Consumer Testing Yet</span>
-          <p>Native GTK4 + ALSA/PulseAudio build and <code>.deb</code> packaging are under active internal development and not yet ready for consumer testing.</p>
+          <p>Native GTK4 + ALSA/PulseAudio build and <code>.deb</code> packaging (GCC-only) are under active internal development and not yet ready for consumer testing.</p>
         </article>
         <article class="status-card coming-soon">
           <h3>Raspberry Pi (ARM64)</h3>
@@ -447,6 +486,82 @@
           <p>Lightweight ARM64 portable field build for Raspberry Pi is planned and not yet ready for consumer testing.</p>
         </article>
       </div>
+
+      <table class="download-table" aria-label="Release Artifact Packaging Table">
+        <thead>
+          <tr>
+            <th>Platform / Distro</th>
+            <th>Status</th>
+            <th>Package Format</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>macOS (Apple Silicon &amp; Intel)</strong></td>
+            <td><span class="status-pill ready">Ready for Consumer Testing</span></td>
+            <td><code>KiloCW-v*-macOS.zip</code></td>
+            <td>Verified Universal <code>arm64</code> + <code>x86_64</code> bundle</td>
+          </tr>
+          <tr>
+            <td><strong>Ubuntu / Debian / OrdnanceOS</strong></td>
+            <td><span class="status-pill coming-soon">Coming Soon</span></td>
+            <td><code>.deb</code> &amp; <code>.tar.gz</code></td>
+            <td>GTK4 + GCC build; not ready for consumer testing yet</td>
+          </tr>
+          <tr>
+            <td><strong>Windows 10/11 (x64)</strong></td>
+            <td><span class="status-pill coming-soon">Coming Soon</span></td>
+            <td><code>KiloCW-v*-windows-x64.zip</code></td>
+            <td>Win32 + Direct2D + WASAPI; not ready for consumer testing yet</td>
+          </tr>
+          <tr>
+            <td><strong>Raspberry Pi (ARM64)</strong></td>
+            <td><span class="status-pill coming-soon">Coming Soon</span></td>
+            <td>Planned ARM64 build</td>
+            <td>Not ready for consumer testing yet</td>
+          </tr>
+          <tr>
+            <td><strong>RHEL / Fedora</strong></td>
+            <td><span class="status-pill experimental">Experimental / Nightly</span></td>
+            <td><code>.rpm</code> (<code>rpmbuild</code>)</td>
+            <td>GCC-only GTK4 RPM; untested experimental CI artifact</td>
+          </tr>
+          <tr>
+            <td><strong>openSUSE</strong></td>
+            <td><span class="status-pill experimental">Experimental / Nightly</span></td>
+            <td><code>.opensuse.rpm</code></td>
+            <td>Dedicated openSUSE GCC RPM; untested experimental CI artifact</td>
+          </tr>
+          <tr>
+            <td><strong>Arch Linux</strong></td>
+            <td><span class="status-pill experimental">Experimental / Nightly</span></td>
+            <td><code>.pkg.tar.zst</code> (<code>makepkg</code>)</td>
+            <td>GCC-only GTK4 package; untested experimental CI artifact</td>
+          </tr>
+          <tr>
+            <td><strong>Gentoo Linux</strong></td>
+            <td><span class="status-pill experimental">Experimental / Source-Only</span></td>
+            <td>Overlay <code>.ebuild</code> + <code>.tar.gz</code></td>
+            <td>EAPI 8 GCC-only overlay archive; untested experimental artifact</td>
+          </tr>
+          <tr>
+            <td><strong>Android</strong></td>
+            <td><span class="status-pill experimental">Experimental / Source-Only</span></td>
+            <td><code>.apk</code> (Scaffolded)</td>
+            <td>Gated CI job; native Android UI shell pending</td>
+          </tr>
+          <tr>
+            <td><strong>iOS</strong></td>
+            <td><span class="status-pill experimental">Experimental / Source-Only</span></td>
+            <td><code>.ipa</code> (Scaffolded)</td>
+            <td>Gated CI job; native iOS UI shell pending</td>
+          </tr>
+        </tbody>
+      </table>
+      <p style="margin: 12px 0 0; font-size: 0.84rem; color: var(--muted);">
+        All GitHub Releases include <code>SHA256SUMS.txt</code> for verifying every attached archive and installer.
+      </p>
     </section>
 
     <section class="grid">

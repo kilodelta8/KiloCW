@@ -29,14 +29,22 @@
 
 > **Alpha Testing (`v1.1.1-Alpha`):** **macOS** is **Ready for Consumer / Alpha Testing**! See **[TESTING.md](TESTING.md)** for the full end-to-end test guide and **[Master Testing Document](docs/KiloCW-v1.0.0-Alpha-Master-Testing-Document.docx)**, or file bugs via [GitHub Issues](https://github.com/kilodelta8/KiloCW/issues/new?labels=bug) or `kilo.kilo.delta8@gmail.com`.
 
-## Platform Readiness
+## Platform Readiness & Release Packaging
 
-| Platform | Status | Notes |
+| Platform / Package | Status | Artifact / Notes |
 |---|---|---|
-| **macOS (Apple Silicon & Intel, macOS 13+)** | **Ready for Consumer / Alpha Testing** | Native SwiftUI + integrated-GPU Metal waterfall + CoreAudio AUHAL |
-| **Windows 10/11 (x64)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Native Win32 + Direct2D + WASAPI build under active internal development |
-| **Linux (Ubuntu / Debian / OrdnanceOS)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Native GTK4 + ALSA/PulseAudio build under active internal development |
-| **Raspberry Pi (ARM64)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Planned portable ARM64 field build |
+| **macOS (Apple Silicon `arm64` & Intel `x86_64`, macOS 13+)** | **Ready for Consumer / Alpha Testing** | Universal `.zip` (`KiloCW-v*-macOS.zip`) — SwiftUI + integrated-GPU Metal + CoreAudio AUHAL |
+| **Windows 10/11 (`x64`)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Portable `.zip` (Win32 + Direct2D + WASAPI under active internal development) |
+| **Linux — Ubuntu / Debian / OrdnanceOS (`x86_64`)** | **Coming Soon — Not Ready for Consumer Testing Yet** | `.deb` & `.tar.gz` (native GTK4 + ALSA/PulseAudio, GCC-only, under active internal development) |
+| **Raspberry Pi (`ARM64`)** | **Coming Soon — Not Ready for Consumer Testing Yet** | Planned portable ARM64 field build |
+| **Linux — RHEL / Fedora (`x86_64`)** | **Experimental / Nightly** | `.rpm` built via `rpmbuild` (GCC-only, untested) |
+| **Linux — openSUSE (`x86_64`)** | **Experimental / Nightly** | openSUSE-tagged `.rpm` built via `rpmbuild` (GCC-only, untested) |
+| **Linux — Arch Linux (`x86_64`)** | **Experimental / Nightly** | `.pkg.tar.zst` built via `makepkg` (GCC-only, untested) |
+| **Linux — Gentoo (`amd64` / `arm64`)** | **Experimental / Source-Only** | Overlay `.ebuild` + source tarball (`KiloCW-*-gentoo-overlay.tar.gz`, GCC-only, untested) |
+| **Android (`.apk`)** | **Experimental / Source-Only** | CI packaging scaffolded; native UI shell pending |
+| **iOS (`.ipa`)** | **Experimental / Source-Only** | CI packaging scaffolded; native UI shell pending |
+
+Every GitHub Release includes **`SHA256SUMS.txt`** covering all attached binaries and archives (`shasum -a 256 -c SHA256SUMS.txt` on macOS or `sha256sum -c SHA256SUMS.txt` on Linux).
 
 **KiloCW** is a fast, native desktop Morse code (CW) decoder, hardware/sidetone keyer, and ADIF 3.1.4 QSO logger. All DSP and protocol logic lives in a zero-dependency **C++20 core (`libkilocw_core`)** with native UIs for **macOS (SwiftUI + Metal + CoreAudio AUHAL)**, and in-progress builds for **Windows 10/11** and **Linux (GTK4 + Cairo + ALSA / PipeWire / PulseAudio + optional CLI/TUI mode)**.
 
@@ -98,6 +106,25 @@ This installs minimal build and audio dependencies (`build-essential`, `cmake`, 
 > sudo usermod -aG dialout $USER
 > ```
 > Optional flags: `--app-only`, `--user` (`~/.local/bin/kilocw`), `--skip-apt`.
+
+#### Option C: Multi-Distro Experimental Packages (Fedora/RHEL, openSUSE, Arch, Gentoo)
+Experimental / Nightly packages built with GCC are attached to [GitHub Releases](https://github.com/kilodelta8/KiloCW/releases) alongside `SHA256SUMS.txt` (not yet ready for consumer testing):
+```bash
+# Verify checksums first
+sha256sum -c SHA256SUMS.txt
+
+# Fedora / RHEL (Experimental / Nightly)
+sudo dnf install ./kilocw-*.fedora*.rpm
+
+# openSUSE (Experimental / Nightly)
+sudo zypper install ./kilocw-*.opensuse*.rpm
+
+# Arch Linux (Experimental / Nightly)
+sudo pacman -U ./kilocw-*.pkg.tar.zst
+
+# Gentoo (Experimental / Source-Only — unpack local overlay + ebuild)
+tar -xzf KiloCW-*-gentoo-overlay.tar.gz
+```
 
 ---
 
