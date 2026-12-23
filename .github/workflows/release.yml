@@ -2,8 +2,8 @@
 # @file: .github/workflows/release.yml
 # @author: John Durham (KD8UFZ)
 # @date: 2026-12-23
-# @description: Build & Publish KiloCW v1.1.1-Alpha Release artifacts for macOS, Linux (GTK4 .deb + tarball), and Windows x64.
-# @andMore: Strictly omits llvm; requires GTK4 on Linux and validates .deb dependencies and desktop entry.
+# @description: Build & Publish KiloCW v1.1.1-Alpha Release artifacts for macOS Universal (arm64+x86_64), multi-distro Linux (Ubuntu/Debian .deb, Fedora/RHEL .rpm, openSUSE .rpm, Arch .pkg.tar.zst, Gentoo overlay ebuild), Windows x64, and scaffolded Android/iOS targets with SHA256SUMS.txt.
+# @andMore: Strictly GCC-only on Linux (zero llvm/clang); requires GTK4 on Linux desktop builds; mobile jobs gate cleanly until UI shells exist.
 # @license: SPDX-License-Identifier: GPL-3.0-or-later
 #---------------------------------------------
 
@@ -14,28 +14,116 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      build_android:
+        description: 'Run scaffolded Android build job (skips cleanly if platform/android UI shell is absent)'
+        type: boolean
+        default: false
+      build_ios:
+        description: 'Run scaffolded iOS build job (skips cleanly if platform/ios UI shell is absent)'
+        type: boolean
+        default: false
 
 # Required by publish-release to create GitHub Releases and attach build artifacts.
 permissions:
   contents: write
 
 jobs:
-  build-macos:
-    name: Build macOS Universal (Apple Silicon arm64 + Intel x86_64)
+  build-macos-arm64:
+    name: Build macOS Slice (Apple Silicon arm64)
     runs-on: macos-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build Universal KiloCW.app (arm64 + x86_64)
+      - name: Build KiloCW arm64 Slice
         run: |
           chmod +x scripts/install-macos.sh
-          ./scripts/install-macos.sh --universal --build-only
+          ./scripts/install-macos.sh --arch arm64 --build-only
+
+      - name: Verify arm64 Slice & Stage Bundle Skeleton
+        run: |
+          set -euo pipefail
+          APP_PATH="build/macos-release/KiloCW.app"
+          BIN_PATH="${APP_PATH}/Contents/MacOS/KiloCW"
+          ARCHS="$(lipo -archs "${BIN_PATH}")"
+          echo "arm64 slice lipo -archs: ${ARCHS}"
+          echo "${ARCHS}" | grep -qw "arm64"
+          mkdir -p dist
+          tar -cf dist/macos-slice-arm64.slice -C build/macos-release KiloCW.app
+
+      - name: Upload macOS arm64 Slice Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-slice-arm64
+          path: dist/macos-slice-arm64.slice
+
+  build-macos-x86_64:
+    name: Build macOS Slice (Intel x86_64)
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build KiloCW x86_64 Slice
+        run: |
+          chmod +x scripts/install-macos.sh
+          ./scripts/install-macos.sh --arch x86_64 --build-only
+
+      - name: Verify x86_64 Slice & Stage Binary
+        run: |
+          set -euo pipefail
+          BIN_PATH="build/macos-release/KiloCW.app/Contents/MacOS/KiloCW"
+          ARCHS="$(lipo -archs "${BIN_PATH}")"
+          echo "x86_64 slice lipo -archs: ${ARCHS}"
+          echo "${ARCHS}" | grep -qw "x86_64"
+          mkdir -p dist
+          tar -cf dist/macos-slice-x86_64.slice -C build/macos-release/KiloCW.app/Contents/MacOS KiloCW
+
+      - name: Upload macOS x86_64 Slice Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-slice-x86_64
+          path: dist/macos-slice-x86_64.slice
+
+  merge-macos-universal:
+    name: Merge & Verify macOS Universal KiloCW.app (arm64 + x86_64)
+    needs: [build-macos-arm64, build-macos-x86_64]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download arm64 & x86_64 Slice Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: macos-slice-*
+          path: slices
+          merge-multiple: true
+
+      - name: Merge Universal Mach-O via lipo -create & Re-Sign KiloCW.app
+        run: |
+          set -euo pipefail
+          mkdir -p merge/arm64 merge/x86_64 dist
+          tar -xf slices/macos-slice-arm64.slice -C merge/arm64
+          tar -xf slices/macos-slice-x86_64.slice -C merge/x86_64
+
+          APP_PATH="merge/arm64/KiloCW.app"
+          BIN_ARM64="${APP_PATH}/Contents/MacOS/KiloCW"
+          BIN_X64="merge/x86_64/KiloCW"
+          BIN_FAT="merge/KiloCW-universal"
+
+          lipo -create "${BIN_ARM64}" "${BIN_X64}" -output "${BIN_FAT}"
+          mv "${BIN_FAT}" "${BIN_ARM64}"
+          chmod +x "${BIN_ARM64}"
+
+          xattr -cr "${APP_PATH}" 2>/dev/null || true
+          codesign --force --deep --sign - "${APP_PATH}"
 
       - name: Verify Universal Mach-O Slices (arm64 + x86_64) & Info.plist
         run: |
           set -euo pipefail
-          APP_PATH="build/macos-release/KiloCW.app"
+          APP_PATH="merge/arm64/KiloCW.app"
           BIN_PATH="${APP_PATH}/Contents/MacOS/KiloCW"
           PLIST_PATH="${APP_PATH}/Contents/Info.plist"
 
@@ -63,8 +151,7 @@ jobs:
       - name: Package macOS Universal Release Archive
         run: |
           set -euo pipefail
-          mkdir -p dist
-          APP_PATH="build/macos-release/KiloCW.app"
+          APP_PATH="merge/arm64/KiloCW.app"
           # Use ditto so macOS resource forks and bundle metadata survive unzip.
           ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "dist/KiloCW-${{ github.ref_name }}-macOS.zip"
 
@@ -75,20 +162,22 @@ jobs:
           path: dist/KiloCW-${{ github.ref_name }}-macOS.zip
 
   build-linux:
-    name: Build Ubuntu Linux (x86_64)
+    name: Build Ubuntu / Debian Linux (.deb + Tarball, GCC)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux Build & Audio Dependencies
+      - name: Install Linux Build & Audio Dependencies (GCC Only)
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config libasound2-dev libpulse-dev libgtk-4-dev libepoxy-dev libx11-dev desktop-file-utils dpkg-dev
 
-      - name: Build KiloCW for Linux (GTK4 GUI Required)
+      - name: Build KiloCW for Linux (GTK4 GUI Required, GCC)
         run: |
           cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_BUILD_TYPE=Release \
             -DKILOCW_BUILD_TESTS=ON \
             -DKILOCW_BUILD_LINUX=ON \
@@ -99,9 +188,13 @@ jobs:
 
       - name: Package Linux Tarball & .deb
         run: |
-          # Debian version strings cannot start with 'v'.
+          # Debian version strings must start with a digit and cannot start with 'v'.
           VERSION="${{ github.ref_name }}"
           CLEAN_VER="${VERSION#v}"
+          if [[ ! "$CLEAN_VER" =~ ^[0-9] ]]; then
+            CLEAN_VER="1.1.1-alpha"
+          fi
+          DEB_VER="${CLEAN_VER//-/\~}"
           PKG_DIR="dist/KiloCW-${VERSION}-linux-x86_64"
           mkdir -p "$PKG_DIR"
           cp build/platform/linux/kilocw "$PKG_DIR/kilocw"
@@ -142,10 +235,9 @@ jobs:
           EOF
           desktop-file-validate "$DEB_ROOT/usr/share/applications/kilocw.desktop"
 
-          # Convert hyphens to '~' so dpkg sorts pre-release versions before the final release.
           cat <<EOF > "$DEB_ROOT/DEBIAN/control"
           Package: kilocw
-          Version: ${CLEAN_VER//-/\~}
+          Version: ${DEB_VER}
           Section: hamradio
           Priority: optional
           Architecture: amd64
@@ -170,18 +262,461 @@ jobs:
           EOF
           chmod 0755 "$DEB_ROOT/DEBIAN/postinst"
 
-          DEB_OUT="dist/kilocw_${CLEAN_VER//-/\~}_amd64.deb"
+          DEB_OUT="dist/kilocw_${DEB_VER}_amd64.deb"
           dpkg-deb --build "$DEB_ROOT" "$DEB_OUT"
           dpkg-deb -I "$DEB_OUT"
           dpkg-deb -I "$DEB_OUT" | grep -q "libgtk-4-1"
 
-      - name: Upload Linux Artifacts
+      - name: Upload Ubuntu/Debian Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-release
+          name: linux-deb-release
           path: |
             dist/KiloCW-${{ github.ref_name }}-linux-x86_64.tar.gz
             dist/*.deb
+
+  build-linux-rpm-fedora:
+    name: Build Fedora / RHEL Linux (.rpm, GCC — Experimental)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    container:
+      image: fedora:41
+    steps:
+      - name: Install Fedora Build & Packaging Dependencies (GCC Only)
+        run: |
+          dnf install -y \
+            git gcc gcc-c++ cmake ninja-build pkgconf-pkg-config \
+            alsa-lib-devel pulseaudio-libs-devel gtk4-devel libepoxy-devel libX11-devel \
+            rpm-build desktop-file-utils
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build & Package Fedora/RHEL .rpm via rpmbuild
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKILOCW_BUILD_TESTS=ON \
+            -DKILOCW_BUILD_LINUX=ON \
+            -DKILOCW_BUILD_LINUX_GUI=ON
+          cmake --build build --config Release -j$(nproc)
+          ctest --test-dir build --output-on-failure
+          ldd build/platform/linux/kilocw | grep -q "libgtk-4"
+
+          RAW_REF="${{ github.ref_name }}"
+          CLEAN="${RAW_REF#v}"
+          if [[ "$CLEAN" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-(.+))?$ ]]; then
+            RPM_VER="${BASH_REMATCH[1]}"
+            PRE="${BASH_REMATCH[3]}"
+            RPM_REL="${PRE:+0.1.${PRE//[^A-Za-z0-9]/}}"
+            RPM_REL="${RPM_REL:-1}"
+          else
+            RPM_VER="1.1.1"
+            RPM_REL="0.1.nightly"
+          fi
+
+          RPM_TOP="$PWD/build/rpmbuild"
+          mkdir -p "$RPM_TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} dist
+
+          cat <<EOF > "$RPM_TOP/SPECS/kilocw.spec"
+          Name:           kilocw
+          Version:        ${RPM_VER}
+          Release:        ${RPM_REL}.fedora%{?dist}
+          Summary:        Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+          License:        GPL-3.0-or-later
+          URL:            https://github.com/kilodelta8/KiloCW
+          Requires:       gtk4, libepoxy, alsa-lib, pulseaudio-libs
+          %define debug_package %{nil}
+
+          %description
+          KiloCW is a native amateur radio Morse code (CW) decoder, keyer, and ADIF 3.1.4 QSO logger
+          authored by John Durham (KD8UFZ).
+
+          %install
+          install -Dm0755 "$PWD/build/platform/linux/kilocw" %{buildroot}/usr/local/bin/kilocw
+          install -Dm0644 "$PWD/build/core/libkilocw_core.a" %{buildroot}/usr/local/lib/libkilocw_core.a
+          for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
+            if [ -f "$PWD/platform/linux/assets/hicolor/\$sz/apps/kilocw.png" ]; then
+              install -Dm0644 "$PWD/platform/linux/assets/hicolor/\$sz/apps/kilocw.png" %{buildroot}/usr/share/icons/hicolor/\$sz/apps/kilocw.png
+            fi
+          done
+          if [ -f "$PWD/platform/linux/assets/hicolor/scalable/apps/kilocw.svg" ]; then
+            install -Dm0644 "$PWD/platform/linux/assets/hicolor/scalable/apps/kilocw.svg" %{buildroot}/usr/share/icons/hicolor/scalable/apps/kilocw.svg
+          fi
+          mkdir -p %{buildroot}/usr/share/applications
+          cat <<'DESK' > %{buildroot}/usr/share/applications/kilocw.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=KiloCW
+          Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger (Hold Shift for CLI)
+          Exec=/usr/local/bin/kilocw
+          Icon=kilocw
+          Terminal=false
+          Categories=HamRadio;AudioVideo;Utility;
+          Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+          Actions=cli;
+
+          [Desktop Action cli]
+          Name=Launch KiloCW in Terminal CLI Mode
+          Exec=x-terminal-emulator -e /usr/local/bin/kilocw --cli
+          DESK
+          desktop-file-validate %{buildroot}/usr/share/applications/kilocw.desktop
+
+          %files
+          /usr/local/bin/kilocw
+          /usr/local/lib/libkilocw_core.a
+          /usr/share/applications/kilocw.desktop
+          /usr/share/icons/hicolor/*/apps/kilocw.*
+          EOF
+
+          rpmbuild --define "_topdir $RPM_TOP" -bb "$RPM_TOP/SPECS/kilocw.spec"
+          find "$RPM_TOP/RPMS" -name '*.rpm' -exec cp -v {} dist/ \;
+
+      - name: Upload Fedora/RHEL RPM Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm-fedora
+          path: dist/*.rpm
+
+  build-linux-rpm-opensuse:
+    name: Build openSUSE Linux (.rpm, GCC — Experimental)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    container:
+      image: opensuse/tumbleweed
+    steps:
+      - name: Install openSUSE Build & Packaging Dependencies (GCC Only)
+        run: |
+          zypper --non-interactive refresh
+          zypper --non-interactive install -y \
+            git gcc gcc-c++ cmake ninja pkg-config \
+            alsa-devel libpulse-devel gtk4-devel libepoxy-devel libX11-devel \
+            rpm-build desktop-file-utils tar gzip
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build & Package openSUSE .rpm via rpmbuild
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKILOCW_BUILD_TESTS=ON \
+            -DKILOCW_BUILD_LINUX=ON \
+            -DKILOCW_BUILD_LINUX_GUI=ON
+          cmake --build build --config Release -j$(nproc)
+          ctest --test-dir build --output-on-failure
+          ldd build/platform/linux/kilocw | grep -q "libgtk-4"
+
+          RAW_REF="${{ github.ref_name }}"
+          CLEAN="${RAW_REF#v}"
+          if [[ "$CLEAN" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-(.+))?$ ]]; then
+            RPM_VER="${BASH_REMATCH[1]}"
+            PRE="${BASH_REMATCH[3]}"
+            RPM_REL="${PRE:+0.1.${PRE//[^A-Za-z0-9]/}}"
+            RPM_REL="${RPM_REL:-1}"
+          else
+            RPM_VER="1.1.1"
+            RPM_REL="0.1.nightly"
+          fi
+
+          RPM_TOP="$PWD/build/rpmbuild-opensuse"
+          mkdir -p "$RPM_TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} dist
+
+          cat <<EOF > "$RPM_TOP/SPECS/kilocw-opensuse.spec"
+          Name:           kilocw
+          Version:        ${RPM_VER}
+          Release:        ${RPM_REL}.opensuse
+          Summary:        Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger
+          License:        GPL-3.0-or-later
+          URL:            https://github.com/kilodelta8/KiloCW
+          Requires:       libgtk-4-1, libepoxy0, libasound2, libpulse0
+          %define debug_package %{nil}
+
+          %description
+          KiloCW is a native amateur radio Morse code (CW) decoder, keyer, and ADIF 3.1.4 QSO logger
+          authored by John Durham (KD8UFZ), packaged for openSUSE.
+
+          %install
+          install -Dm0755 "$PWD/build/platform/linux/kilocw" %{buildroot}/usr/local/bin/kilocw
+          install -Dm0644 "$PWD/build/core/libkilocw_core.a" %{buildroot}/usr/local/lib/libkilocw_core.a
+          for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
+            if [ -f "$PWD/platform/linux/assets/hicolor/\$sz/apps/kilocw.png" ]; then
+              install -Dm0644 "$PWD/platform/linux/assets/hicolor/\$sz/apps/kilocw.png" %{buildroot}/usr/share/icons/hicolor/\$sz/apps/kilocw.png
+            fi
+          done
+          if [ -f "$PWD/platform/linux/assets/hicolor/scalable/apps/kilocw.svg" ]; then
+            install -Dm0644 "$PWD/platform/linux/assets/hicolor/scalable/apps/kilocw.svg" %{buildroot}/usr/share/icons/hicolor/scalable/apps/kilocw.svg
+          fi
+          mkdir -p %{buildroot}/usr/share/applications
+          cat <<'DESK' > %{buildroot}/usr/share/applications/kilocw.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=KiloCW
+          Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger (Hold Shift for CLI)
+          Exec=/usr/local/bin/kilocw
+          Icon=kilocw
+          Terminal=false
+          Categories=HamRadio;AudioVideo;Utility;
+          Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+          Actions=cli;
+
+          [Desktop Action cli]
+          Name=Launch KiloCW in Terminal CLI Mode
+          Exec=x-terminal-emulator -e /usr/local/bin/kilocw --cli
+          DESK
+          desktop-file-validate %{buildroot}/usr/share/applications/kilocw.desktop
+
+          %files
+          /usr/local/bin/kilocw
+          /usr/local/lib/libkilocw_core.a
+          /usr/share/applications/kilocw.desktop
+          /usr/share/icons/hicolor/*/apps/kilocw.*
+          EOF
+
+          rpmbuild --define "_topdir $RPM_TOP" -bb "$RPM_TOP/SPECS/kilocw-opensuse.spec"
+          find "$RPM_TOP/RPMS" -name '*.rpm' -exec cp -v {} dist/ \;
+
+      - name: Upload openSUSE RPM Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm-opensuse
+          path: dist/*.rpm
+
+  build-linux-arch:
+    name: Build Arch Linux (.pkg.tar.zst, GCC — Experimental)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install Arch Build & Packaging Dependencies (GCC Only)
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git gcc cmake ninja pkgconf \
+            alsa-lib libpulse gtk4 libepoxy libx11 desktop-file-utils
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build & Package Arch .pkg.tar.zst via makepkg
+        run: |
+          set -euo pipefail
+          RAW_REF="${{ github.ref_name }}"
+          CLEAN="${RAW_REF#v}"
+          if [[ "$CLEAN" =~ ^[0-9] ]]; then
+            ARCH_VER="${CLEAN//-/_}"
+          else
+            ARCH_VER="1.1.1_alpha"
+          fi
+
+          useradd -m -s /bin/bash builder || true
+          STAGE="/tmp/kilocw-arch"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/src/kilocw" dist
+          cp -a . "$STAGE/src/kilocw/"
+          rm -rf "$STAGE/src/kilocw/.git" "$STAGE/src/kilocw/build" "$STAGE/src/kilocw/dist"
+
+          cat <<EOF > "$STAGE/PKGBUILD"
+          # Maintainer: John Durham (KD8UFZ) <kilo.kilo.delta8@gmail.com>
+          pkgname=kilocw
+          pkgver=${ARCH_VER}
+          pkgrel=1
+          pkgdesc="Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger"
+          arch=('x86_64')
+          url="https://github.com/kilodelta8/KiloCW"
+          license=('GPL-3.0-or-later')
+          depends=('gtk4' 'libepoxy' 'alsa-lib' 'libpulse' 'libx11')
+          makedepends=('gcc' 'cmake' 'ninja' 'pkgconf')
+          options=('!debug')
+
+          build() {
+            cmake -S "\$srcdir/kilocw" -B "\$srcdir/build" -G Ninja \
+              -DCMAKE_C_COMPILER=gcc \
+              -DCMAKE_CXX_COMPILER=g++ \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DKILOCW_BUILD_TESTS=ON \
+              -DKILOCW_BUILD_LINUX=ON \
+              -DKILOCW_BUILD_LINUX_GUI=ON
+            cmake --build "\$srcdir/build" --config Release -j\$(nproc)
+          }
+
+          check() {
+            ctest --test-dir "\$srcdir/build" --output-on-failure
+            ldd "\$srcdir/build/platform/linux/kilocw" | grep -q "libgtk-4"
+          }
+
+          package() {
+            install -Dm0755 "\$srcdir/build/platform/linux/kilocw" "\$pkgdir/usr/local/bin/kilocw"
+            install -Dm0644 "\$srcdir/build/core/libkilocw_core.a" "\$pkgdir/usr/local/lib/libkilocw_core.a"
+            for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512 1024x1024 scalable; do
+              if [ -f "\$srcdir/kilocw/platform/linux/assets/hicolor/\$sz/apps/kilocw.png" ]; then
+                install -Dm0644 "\$srcdir/kilocw/platform/linux/assets/hicolor/\$sz/apps/kilocw.png" "\$pkgdir/usr/share/icons/hicolor/\$sz/apps/kilocw.png"
+              fi
+            done
+            if [ -f "\$srcdir/kilocw/platform/linux/assets/hicolor/scalable/apps/kilocw.svg" ]; then
+              install -Dm0644 "\$srcdir/kilocw/platform/linux/assets/hicolor/scalable/apps/kilocw.svg" "\$pkgdir/usr/share/icons/hicolor/scalable/apps/kilocw.svg"
+            fi
+            install -dm0755 "\$pkgdir/usr/share/applications"
+            cat <<'DESK' > "\$pkgdir/usr/share/applications/kilocw.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=KiloCW
+          Comment=Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger (Hold Shift for CLI)
+          Exec=/usr/local/bin/kilocw
+          Icon=kilocw
+          Terminal=false
+          Categories=HamRadio;AudioVideo;Utility;
+          Keywords=CW;Morse;Amateur Radio;Ham;ADIF;Keyer;
+          Actions=cli;
+
+          [Desktop Action cli]
+          Name=Launch KiloCW in Terminal CLI Mode
+          Exec=x-terminal-emulator -e /usr/local/bin/kilocw --cli
+          DESK
+            desktop-file-validate "\$pkgdir/usr/share/applications/kilocw.desktop"
+          }
+          EOF
+
+          chown -R builder:builder "$STAGE"
+          su - builder -c "cd '$STAGE' && makepkg -f --noconfirm --noextract"
+          cp -v "$STAGE"/*.pkg.tar.zst dist/
+
+      - name: Upload Arch Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arch-release
+          path: dist/*.pkg.tar.zst
+
+  build-linux-gentoo:
+    name: Package Gentoo Overlay Ebuild + Source Archive (Experimental)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Gentoo Overlay Ebuild & Source Tarball
+        run: |
+          set -euo pipefail
+          RAW_REF="${{ github.ref_name }}"
+          CLEAN="${RAW_REF#v}"
+          if [[ "$CLEAN" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[Aa]lpha([0-9]*))?$ ]]; then
+            BASE_VER="${BASH_REMATCH[1]}"
+            if [[ -n "${BASH_REMATCH[2]}" ]]; then
+              GENTOO_VER="${BASE_VER}_alpha${BASH_REMATCH[3]}"
+            else
+              GENTOO_VER="${BASE_VER}"
+            fi
+          else
+            GENTOO_VER="1.1.1_alpha"
+          fi
+
+          mkdir -p dist build/gentoo-src/kilocw-${GENTOO_VER}
+          tar --exclude='./.git' --exclude='./build' --exclude='./dist' -cf - . | tar -xf - -C "build/gentoo-src/kilocw-${GENTOO_VER}"
+          SRC_TAR="dist/kilocw-${GENTOO_VER}.tar.gz"
+          tar -czf "$SRC_TAR" -C build/gentoo-src "kilocw-${GENTOO_VER}"
+
+          SRC_SIZE="$(stat -c%s "$SRC_TAR")"
+          SRC_SHA256="$(sha256sum "$SRC_TAR" | awk '{print $1}')"
+          SRC_SHA512="$(sha512sum "$SRC_TAR" | awk '{print $1}')"
+
+          OV="build/gentoo-overlay"
+          mkdir -p "$OV/profiles" "$OV/metadata" "$OV/media-radio/kilocw"
+          echo "kilocw" > "$OV/profiles/repo_name"
+          cat <<'EOF' > "$OV/metadata/layout.conf"
+          masters = gentoo
+          auto-sync = false
+          EOF
+
+          cat <<'EOF' > "$OV/media-radio/kilocw/metadata.xml"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+          <pkgmetadata>
+            <maintainer type="person">
+              <email>kilo.kilo.delta8@gmail.com</email>
+              <name>John Durham (KD8UFZ)</name>
+            </maintainer>
+            <upstream>
+              <remote-id type="github">kilodelta8/KiloCW</remote-id>
+            </upstream>
+          </pkgmetadata>
+          EOF
+
+          cat <<EOF > "$OV/media-radio/kilocw/kilocw-${GENTOO_VER}.ebuild"
+          # Copyright 2026 John Durham (KD8UFZ)
+          # Distributed under the terms of the GNU General Public License v3 or later
+
+          EAPI=8
+
+          inherit cmake xdg
+
+          DESCRIPTION="Native Amateur Radio CW Decoder, Keyer & ADIF 3.1.4 Logger"
+          HOMEPAGE="https://github.com/kilodelta8/KiloCW"
+          SRC_URI="https://github.com/kilodelta8/KiloCW/releases/download/${RAW_REF}/kilocw-${GENTOO_VER}.tar.gz"
+
+          LICENSE="GPL-3+"
+          SLOT="0"
+          KEYWORDS="~amd64 ~arm64"
+          IUSE="test"
+          RESTRICT="!test? ( test )"
+
+          DEPEND="
+            gui-libs/gtk:4
+            media-libs/alsa-lib
+            media-libs/libepoxy
+            media-libs/libpulse
+            x11-libs/libX11
+          "
+          RDEPEND="\${DEPEND}"
+          BDEPEND="
+            dev-build/cmake
+            dev-build/ninja
+            virtual/pkgconfig
+          "
+
+          src_configure() {
+            local mycmakeargs=(
+              -DCMAKE_C_COMPILER=gcc
+              -DCMAKE_CXX_COMPILER=g++
+              -DKILOCW_BUILD_LINUX=ON
+              -DKILOCW_BUILD_LINUX_GUI=ON
+              -DKILOCW_BUILD_TESTS=\$(usex test)
+            )
+            cmake_src_configure
+          }
+
+          src_install() {
+            dobin "\${BUILD_DIR}/platform/linux/kilocw"
+            dolib.a "\${BUILD_DIR}/core/libkilocw_core.a"
+            for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+              if [[ -f "platform/linux/assets/hicolor/\${sz}/apps/kilocw.png" ]]; then
+                insinto "/usr/share/icons/hicolor/\${sz}/apps"
+                doins "platform/linux/assets/hicolor/\${sz}/apps/kilocw.png"
+              fi
+            done
+            if [[ -f "platform/linux/assets/hicolor/scalable/apps/kilocw.svg" ]]; then
+              insinto "/usr/share/icons/hicolor/scalable/apps"
+              doins "platform/linux/assets/hicolor/scalable/apps/kilocw.svg"
+            fi
+          }
+          EOF
+
+          echo "DIST kilocw-${GENTOO_VER}.tar.gz ${SRC_SIZE} SHA256 ${SRC_SHA256} SHA512 ${SRC_SHA512}" > "$OV/media-radio/kilocw/Manifest"
+          tar -czf "dist/KiloCW-${RAW_REF}-gentoo-overlay.tar.gz" -C build gentoo-overlay
+
+      - name: Upload Gentoo Overlay & Source Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-gentoo-release
+          path: |
+            dist/KiloCW-${{ github.ref_name }}-gentoo-overlay.tar.gz
+            dist/kilocw-*.tar.gz
 
   build-windows:
     name: Build Windows (x64)
@@ -233,9 +768,117 @@ jobs:
           name: windows-release
           path: dist/KiloCW-${{ github.ref_name }}-windows-x64.zip
 
+  build-android:
+    name: Build Android APK (Scaffolded / Gated)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    if: github.event_name != 'workflow_dispatch' || inputs.build_android == true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Android UI Shell Presence
+        id: check
+        run: |
+          if [ -f "platform/android/gradlew" ] || [ -f "platform/android/build.gradle.kts" ] || [ -f "platform/android/build.gradle" ]; then
+            echo "has_ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ui=false" >> "$GITHUB_OUTPUT"
+            echo "Android UI shell (platform/android/) not yet present — skipping Android APK build cleanly."
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check.outputs.has_ui == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build Android Release APK
+        if: steps.check.outputs.has_ui == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cd platform/android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          find app/build/outputs/apk/release -name '*.apk' -exec cp -v {} ../../dist/ \;
+
+      - name: Upload Android Artifact
+        if: steps.check.outputs.has_ui == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: dist/*.apk
+          if-no-files-found: ignore
+
+  build-ios:
+    name: Build iOS Bundle (Scaffolded / Gated)
+    runs-on: macos-latest
+    continue-on-error: true
+    if: github.event_name != 'workflow_dispatch' || inputs.build_ios == true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check iOS UI Shell Presence
+        id: check
+        run: |
+          if [ -d "platform/ios/KiloCW.xcodeproj" ] || [ -f "platform/ios/Package.swift" ] || [ -f "platform/ios/CMakeLists.txt" ]; then
+            echo "has_ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ui=false" >> "$GITHUB_OUTPUT"
+            echo "iOS UI shell (platform/ios/) not yet present — skipping iOS build cleanly."
+          fi
+
+      - name: Build Scaffolded iOS Core & Unsigned Archive
+        if: steps.check.outputs.has_ui == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cmake -S . -B build-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKILOCW_BUILD_TESTS=OFF \
+            -DKILOCW_BUILD_LINUX=OFF
+          cmake --build build-ios --target kilocw_core --config Release
+          if [ -d "platform/ios/KiloCW.xcodeproj" ]; then
+            xcodebuild -project platform/ios/KiloCW.xcodeproj -scheme KiloCW -configuration Release \
+              -sdk iphoneos CODE_SIGNING_ALLOWED=NO archive -archivePath build-ios/KiloCW.xcarchive
+            mkdir -p build-ios/Payload
+            cp -R build-ios/KiloCW.xcarchive/Products/Applications/*.app build-ios/Payload/
+            (cd build-ios && zip -r "../dist/KiloCW-${{ github.ref_name }}-iOS-unsigned.ipa" Payload)
+          fi
+
+      - name: Upload iOS Artifact
+        if: steps.check.outputs.has_ui == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-release
+          path: dist/*.ipa
+          if-no-files-found: ignore
+
   publish-release:
-    name: Publish GitHub Pre-Release
-    needs: [build-macos, build-linux, build-windows]
+    name: Publish GitHub Pre-Release & SHA256SUMS
+    needs:
+      - merge-macos-universal
+      - build-linux
+      - build-linux-rpm-fedora
+      - build-linux-rpm-opensuse
+      - build-linux-arch
+      - build-linux-gentoo
+      - build-windows
+      - build-android
+      - build-ios
+    # Only macOS Universal, Ubuntu GTK4 .deb, and Windows x64 block the release;
+    # experimental distro and scaffolded mobile jobs remain strictly non-blocking.
+    if: >-
+      always() &&
+      needs.merge-macos-universal.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download All Artifacts
@@ -244,15 +887,50 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Prune Intermediate Slice Artifacts & Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd artifacts
+          rm -f *.slice
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs -r sha256sum > SHA256SUMS.txt
+          echo "=== SHA256SUMS.txt ==="
+          cat SHA256SUMS.txt
+
+      - name: Upload SHA256SUMS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: artifacts/SHA256SUMS.txt
+
       - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: "KiloCW ${{ github.ref_name }} (Pre-Release)"
           prerelease: true
           generate_release_notes: true
+          body: |
+            > **WARNING — ALPHA SOFTWARE / USE AT YOUR OWN RISK**
+            > This software is a work in progress therefor there is currently no guarantee and you install/use it at your own risk.
+
+            ### Platform Readiness & Packaging Matrix
+            - **macOS Universal (`arm64` + `x86_64` `.zip`):** **Ready for Consumer / Alpha Testing**
+            - **Ubuntu / Debian (`.deb` / `.tar.gz`), Raspberry Pi (`ARM64`), Windows 10/11 (`x64` `.zip`):** **Coming Soon — Not Ready for Consumer Testing Yet**
+            - **Fedora / RHEL (`.rpm`), openSUSE (`.rpm`), Arch Linux (`.pkg.tar.zst`), Gentoo (Overlay `.ebuild` + Source Archive), Android & iOS (Scaffolded):** **Experimental / Nightly / Source-Only** until tested.
+
+            Verify any download against `SHA256SUMS.txt`:
+            ```bash
+            shasum -a 256 -c SHA256SUMS.txt   # macOS
+            sha256sum -c SHA256SUMS.txt       # Linux
+            ```
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
             artifacts/*.deb
+            artifacts/*.rpm
+            artifacts/*.pkg.tar.zst
+            artifacts/*.apk
+            artifacts/*.ipa
+            artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
